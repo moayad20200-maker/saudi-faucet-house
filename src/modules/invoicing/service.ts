@@ -109,44 +109,33 @@ export async function issueInvoice(
       totalHalalas: total,
       vatHalalas: vat,
     });
-    const content = {
-      docType: "invoice",
+    const row = {
+      id,
+      docType: "invoice" as const,
       seq,
       uuid,
       number,
-      orderNumber: order.number,
+      orderId,
+      refDocumentId: null,
       issuedAt: now,
-      seller: { name: sellerName, vat: settings.vatNumber, cr: settings.crNumber },
-      buyer: order.customerName,
-      lines,
-      total,
-      vat,
-      qr: qrBase64,
+      sellerName,
+      sellerVatNumber: settings.vatNumber,
+      sellerCr: settings.crNumber || null,
+      sellerAddress: settings.sellerAddress || null,
+      buyerName: order.customerName,
+      linesJson: JSON.stringify(lines),
+      totalHalalas: total,
+      vatHalalas: vat,
+      netHalalas: total - vat,
+      qrBase64,
+      prevHash,
+      issuedBy: actorId,
     };
+    // نفس الدالة اللي verifyChain بتستخدمها، فالمحتوى المحسوب واحد في الحالتين
+    const content = hashedContent(row, order.number);
     const hash = await chainHash(prevHash, content);
     try {
-      await db.insert(taxDocuments).values({
-        id,
-        docType: "invoice",
-        seq,
-        uuid,
-        number,
-        orderId,
-        issuedAt: now,
-        sellerName,
-        sellerVatNumber: settings.vatNumber,
-        sellerCr: settings.crNumber || null,
-        sellerAddress: settings.sellerAddress || null,
-        buyerName: order.customerName,
-        linesJson: JSON.stringify(lines),
-        totalHalalas: total,
-        vatHalalas: vat,
-        netHalalas: total - vat,
-        qrBase64,
-        prevHash,
-        hash,
-        issuedBy: actorId,
-      });
+      await db.insert(taxDocuments).values({ ...row, hash });
       return { ok: true, id, number, created: true };
     } catch (err) {
       // فاتورتين في نفس اللحظة: الرقم أو الـ hash اتاخد، فنعيد بالرقم اللي بعده.
@@ -204,19 +193,28 @@ function errorText(err: unknown): string {
 }
 
 /** نفس المحتوى اللي اتعمل له hash وقت الإصدار (لازم يفضل متطابق مع issueInvoice). */
-function hashedContent(d: typeof taxDocuments.$inferSelect, orderNumber: string) {
+/** كل الحقول اللي تفرق في المستند داخلة في الـ hash (أي تعديل فيها بيكسر السلسلة). */
+function hashedContent(d: Omit<typeof taxDocuments.$inferSelect, "hash">, orderNumber: string) {
   return {
     docType: d.docType,
     seq: d.seq,
     uuid: d.uuid,
     number: d.number,
+    orderId: d.orderId,
     orderNumber,
+    refDocumentId: d.refDocumentId ?? null,
     issuedAt: d.issuedAt,
-    seller: { name: d.sellerName, vat: d.sellerVatNumber, cr: d.sellerCr ?? "" },
+    seller: {
+      name: d.sellerName,
+      vat: d.sellerVatNumber,
+      cr: d.sellerCr ?? "",
+      address: d.sellerAddress ?? "",
+    },
     buyer: d.buyerName,
     lines: JSON.parse(d.linesJson) as InvoiceLine[],
     total: d.totalHalalas,
     vat: d.vatHalalas,
+    net: d.netHalalas,
     qr: d.qrBase64,
   };
 }

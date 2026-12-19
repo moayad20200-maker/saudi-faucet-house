@@ -4,13 +4,12 @@
  */
 import { Hono, type Context } from "hono";
 import type { Child } from "hono/jsx";
-import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { Locale } from "../../lib/dates";
 import { formatGregorianDate } from "../../lib/dates";
 import { formatAmount, halalas } from "../../lib/money";
 import { normalizeSaudiMobile } from "../../lib/phone";
-import { randomToken } from "../../lib/crypto";
+import { hmacHex, randomToken } from "../../lib/crypto";
 import { turnstileMode, verifyTurnstile } from "../../lib/security/turnstile";
 import { Alert, Field, Price } from "../../ui/components";
 import type { AppEnv } from "../../types";
@@ -30,6 +29,7 @@ import {
   findCoupon,
   findOrderForTracking,
   findOrderWithToken,
+  orderNumberForIdempotency,
   orderDetails,
   placeOrder,
   quoteFor,
@@ -46,7 +46,6 @@ const money = (h: number) => formatAmount(halalas(h));
 const prefixOf = (locale: Locale) => (locale === "en" ? "/en" : "");
 const nameOf = (locale: Locale, x: { nameAr: string; nameEn: string }) =>
   locale === "en" ? x.nameEn : x.nameAr;
-const LAST_ORDER_COOKIE = "sfh_last_order";
 
 /** شغل بعد الرد (waitUntil)، ولو مفيش ExecutionContext (الاختبارات) بيستنى عادي. */
 async function inBackground(c: Context<AppEnv>, work: Promise<unknown>): Promise<void> {
@@ -319,8 +318,11 @@ function register(locale: Locale) {
     const body = await c.req.parseBody();
     const variantId = typeof body.variantId === "string" ? body.variantId.slice(0, 64) : "";
     const qty = Math.min(20, Math.max(1, Number(body.qty) || 1));
-    const cartId = await ensureCartId(c);
-    const result = await addToCart(dbOf(c), cartId, variantId, qty);
+    // حد لكل IP: كل إضافة بتكتب في D1 (حصة الكتابة المجانية)
+    const { success } = await c.env.SEARCH_LIMITER.limit({ key: `cart:${c.get("ipHash")}` });
+    if (!success) return c.redirect(`${prefix}/cart?r=limited`, 303);
+    // السلة بتتعمل بس بعد ما المنتج يطلع موجود ومتاح
+    const result = await addToCart(dbOf(c), () => ensureCartId(c), variantId, qty);
     return c.redirect(`${prefix}/cart?r=${result}`, 303);
   });
 
@@ -667,10 +669,26 @@ function register(locale: Locale) {
     if (Object.keys(errors).length > 0 || !phone) {
       return renderCheckout(c, form, errors, null, 422);
     }
+    // الضغطة المكررة (نفس المفتاح) ترجع لصفحة الطلب قبل أي فحص تاني: توكن Turnstile
+    // بيتستخدم مرة واحدة، والسلة اتمسحت مع الطلب الأول.
+    const idem = /^[0-9a-f]{32}$/.test(form.idem) ? form.idem : randomToken(16);
+    const accessToken = (await hmacHex(`order-access:${idem}`, c.get("config").HMAC_KEY)).slice(
+      0,
+      48,
+    );
+    const orderLink = (number: string) => `${prefix}/order/${number}?k=${accessToken}`;
+    const db = dbOf(c);
+    const existing = await orderNumberForIdempotency(db, idem);
+    if (existing) return c.redirect(orderLink(existing), 303);
+
     const ip = c.req.header("cf-connecting-ip");
     const { success } = await c.env.CHECKOUT_LIMITER.limit({ key: `checkout:${c.get("ipHash")}` });
     if (!success) return renderCheckout(c, form, {}, k.errors.rate, 429);
-    const mode = turnstileMode(c.get("config").ENVIRONMENT, c.env.TURNSTILE_SECRET_KEY);
+    const mode = turnstileMode(
+      c.get("config").ENVIRONMENT,
+      c.env.TURNSTILE_SECRET_KEY,
+      c.env.TURNSTILE_SITE_KEY,
+    );
     if (mode === "misconfigured") return renderCheckout(c, form, {}, k.errors.notReady, 422);
     if (mode === "enforce") {
       const ok = await verifyTurnstile(
@@ -681,7 +699,6 @@ function register(locale: Locale) {
       if (!ok) return renderCheckout(c, form, {}, k.errors.turnstile, 422);
     }
 
-    const db = dbOf(c);
     const cartId = await currentCartId(c);
     if (!cartId) return c.redirect(`${prefix}/cart`, 303);
     const settings = await getSettings(db);
@@ -694,7 +711,8 @@ function register(locale: Locale) {
       address,
       note: form.note || null,
       couponCode: form.coupon || null,
-      idempotencyKey: form.idem || randomToken(16),
+      idempotencyKey: idem,
+      accessToken,
       ipHash: c.get("ipHash"),
       locale,
       encryptionKey: c.get("config").ENCRYPTION_KEY,
@@ -702,22 +720,15 @@ function register(locale: Locale) {
     });
     if (!result.ok) {
       if (result.error.code === "duplicate") {
-        // نفس الضغطة اتبعتت مرتين: نرجّع العميل لصفحة طلبه لو الكوكي معاه.
-        const last = getCookie(c, LAST_ORDER_COOKIE);
-        if (last) return c.redirect(`${prefix}/order/${last.replace(".", "?k=")}`, 303);
+        // الضغطتين وصلوا في نفس اللحظة: التانية ترجع لطلب الأولى
+        const number = await orderNumberForIdempotency(db, idem);
+        if (number) return c.redirect(orderLink(number), 303);
       }
       const e = result.error;
       if (e.code === "empty_cart") return c.redirect(`${prefix}/cart`, 303);
       const fieldError: FieldErrors = e.code === "city" ? { city: k.errors.city } : {};
       return renderCheckout(c, form, fieldError, k.errors[e.code], 422);
     }
-    setCookie(c, LAST_ORDER_COOKIE, `${result.number}.${result.token}`, {
-      path: "/",
-      secure: true,
-      httpOnly: true,
-      sameSite: "Lax",
-      maxAge: 60 * 60 * 24,
-    });
     // بعد الرد: إشعار المالك، وتحديث "متوفر/غير متوفر" للمنتجات.
     await inBackground(
       c,
@@ -726,7 +737,7 @@ function register(locale: Locale) {
         refreshProducts(db, result.productIds),
       ]),
     );
-    return c.redirect(`${prefix}/order/${result.number}?k=${result.token}`, 303);
+    return c.redirect(orderLink(result.number), 303);
   });
 
   checkoutRoutes.get(`${prefix}/order/:number`, async (c) => {

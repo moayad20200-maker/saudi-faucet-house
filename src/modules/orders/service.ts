@@ -18,6 +18,7 @@ import {
 } from "../../db/commerce";
 import type { AdminRole } from "../../db/schema";
 import { decryptField } from "../../lib/crypto";
+import { can } from "../admin/rbac";
 import type { NationalAddress } from "../checkout/service";
 
 export type Db = DrizzleD1Database & { $client: D1Database };
@@ -48,6 +49,11 @@ export function allowedTransitions(role: AdminRole, from: OrderStatus): readonly
   return TRANSITIONS[from];
 }
 
+/** بيانات التواصل كاملة: صلاحية customers.view_full، والمورّد كمان عشان يشحن (القرار 10). */
+export function seesFullContact(role: AdminRole): boolean {
+  return role === "supplier" || can(role, "customers.view_full");
+}
+
 export function canSeeOrder(role: AdminRole, status: OrderStatus): boolean {
   return role !== "supplier" || SUPPLIER_VISIBLE.includes(status);
 }
@@ -58,7 +64,7 @@ export const ORDERS_PAGE_SIZE = 30;
 
 export async function listOrders(
   db: Db,
-  opts: { role: AdminRole; status?: OrderStatus; q?: string; page?: number },
+  opts: { role: AdminRole; status?: OrderStatus; q?: string; page?: number; phoneSearch?: boolean },
 ) {
   const conds: SQL[] = [isNull(orders.deletedAt)];
   if (opts.role === "supplier") conds.push(inArray(orders.status, [...SUPPLIER_VISIBLE]));
@@ -67,7 +73,9 @@ export async function listOrders(
   if (q) {
     const digits = q.replace(/\D/g, "");
     const byPhone =
-      digits.length >= 6 ? [like(orders.contactPhoneE164, `%${digits.slice(-9)}%`)] : [];
+      opts.phoneSearch !== false && digits.length >= 6
+        ? [like(orders.contactPhoneE164, `%${digits.slice(-9)}%`)]
+        : [];
     conds.push(or(like(orders.number, `%${q.toUpperCase()}%`), ...byPhone) as SQL);
   }
   const page = Math.max(1, opts.page ?? 1);
@@ -181,6 +189,20 @@ export async function transitionOrder(db: Db, t: TransitionInput): Promise<Trans
            WHERE id IN (SELECT variant_id FROM order_items WHERE order_id = ?1) AND ${stillFrom}`,
         )
         .bind(t.orderId, t.from, now),
+    );
+  }
+  if (t.to === "cancelled") {
+    // الكوبون بيرجع للعميل مع الإلغاء (العدّاد واستخدام الجوال)
+    statements.push(
+      d1
+        .prepare(
+          `UPDATE coupons SET used_count = used_count - 1, updated_at = ?3
+           WHERE id IN (SELECT coupon_id FROM coupon_redemptions WHERE order_id = ?1) AND used_count > 0 AND ${stillFrom}`,
+        )
+        .bind(t.orderId, t.from, now),
+      d1
+        .prepare(`DELETE FROM coupon_redemptions WHERE order_id = ?1 AND ${stillFrom}`)
+        .bind(t.orderId, t.from),
     );
   }
   if (t.to === "shipped" && t.from === "preparing") {

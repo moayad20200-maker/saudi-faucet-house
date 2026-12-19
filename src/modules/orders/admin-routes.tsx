@@ -42,6 +42,7 @@ import { InvoiceView } from "../invoicing/view";
 import { channelsFromEnv, failedEvents, processOutbox } from "../notifications/service";
 import { getSettings, invoicingReady, saveSettings, settingsSchema } from "../settings/service";
 import {
+  seesFullContact,
   adminOrder,
   allowedTransitions,
   canSeeOrder,
@@ -74,9 +75,22 @@ const STATUS_TONE: Record<OrderStatus, "info" | "success" | "warning" | "danger"
   returned: "danger",
 };
 
-/** الجوال كامل لصلاحية customers.view_full، وإلا آخر 4 أرقام بس. */
+/** الجوال كامل لمن يشوف بيانات التواصل (القرار 10)، وإلا آخر 4 أرقام بس. */
 const phoneFor = (role: AdminContext["role"], e164: string) =>
-  can(role, "customers.view_full") ? formatSaudiMobile(e164) : `•••• ${e164.slice(-4)}`;
+  seesFullContact(role) ? formatSaudiMobile(e164) : `•••• ${e164.slice(-4)}`;
+
+/** الفواتير إجراء مالي: مش للمورّد حتى لو عنده orders.update. */
+const canInvoice = (role: AdminContext["role"]) =>
+  role !== "supplier" && (can(role, "finance.view") || can(role, "orders.update"));
+
+/** شغل بعد الرد (الإشعارات وتحديث الكتالوج) من غير ما الموظف يستنى. */
+async function inBackground(c: Context<AppEnv>, work: Promise<unknown>): Promise<void> {
+  try {
+    c.executionCtx.waitUntil(work.catch(() => undefined));
+  } catch {
+    await work.catch(() => undefined);
+  }
+}
 
 async function readForm(c: Context<AppEnv>): Promise<Record<string, string>> {
   const body = await c.req.parseBody();
@@ -98,7 +112,14 @@ ordersAdminRoutes.get("/orders", requireAdmin("orders.view"), async (c) => {
   const q = c.req.query("q") ?? "";
   const pageNo = Number(c.req.query("page") ?? "1") || 1;
   const [list, counts] = await Promise.all([
-    listOrders(db(c), { role, ...(isStatus(status) ? { status } : {}), q, page: pageNo }),
+    listOrders(db(c), {
+      role,
+      ...(isStatus(status) ? { status } : {}),
+      q,
+      page: pageNo,
+      // البحث بجزء من الجوال يكشف الرقم المخفي، فمسموح بس لمن يشوفه كامل
+      phoneSearch: seesFullContact(role),
+    }),
     statusCounts(db(c)),
   ]);
   const visible = ORDER_STATUSES.filter((s) => canSeeOrder(role, s));
@@ -185,7 +206,7 @@ async function renderOrder(
   const { order: o, items, history, address, documents, codBlocked } = data;
   const settings = await getSettings(db(c));
   const next = allowedTransitions(me.role, o.status);
-  const full = can(me.role, "customers.view_full");
+  const full = seesFullContact(me.role);
   const waText = settings.whatsappConfirmTemplate
     .replaceAll("{name}", o.customerName)
     .replaceAll("{number}", o.number)
@@ -275,7 +296,7 @@ async function renderOrder(
               </a>
             </p>
           ) : null}
-          {can(me.role, "orders.update") && full ? (
+          {can(me.role, "orders.update") && can(me.role, "customers.view_full") ? (
             <form method="post" action={`/admin/orders/${o.id}/cod-block`} class="mt-4">
               <input type="hidden" name="blocked" value={codBlocked ? "0" : "1"} />
               <Button type="submit" variant="secondary">
@@ -331,7 +352,7 @@ async function renderOrder(
             </form>
           ) : null}
         </Card>
-        {can(me.role, "finance.view") || can(me.role, "orders.update") ? (
+        {canInvoice(me.role) ? (
           <Card title="الفاتورة الضريبية">
             {invoice ? (
               <LinkButton href={`/admin/documents/${invoice.id}`} variant="secondary">
@@ -369,6 +390,13 @@ ordersAdminRoutes.post("/orders/:id/status", requireAdmin("orders.update"), asyn
     return renderOrder(c, id, { tone: "danger", text: "حالة غير صحيحة." });
   const data = await adminOrder(db(c), id, c.get("config").ENCRYPTION_KEY);
   if (!data || !canSeeOrder(me.role, data.order.status)) return c.notFound();
+  if (f.to === "returned" && data.documents.some((d) => d.docType === "invoice")) {
+    // المرتجع بعد الفاتورة محتاج إشعار دائن (المرحلة 3)، وإلا الضريبة تفضل محسوبة غلط
+    return renderOrder(c, id, {
+      tone: "danger",
+      text: "الطلب عليه فاتورة ضريبية: المرتجع محتاج إشعار دائن، وده جاي في المرحلة 3.",
+    });
+  }
   const result = await transitionOrder(db(c), {
     orderId: id,
     from: f.from,
@@ -376,8 +404,11 @@ ordersAdminRoutes.post("/orders/:id/status", requireAdmin("orders.update"), asyn
     actorId: me.id,
     role: me.role,
     reason: f.reason ? f.reason.slice(0, 300) : null,
-    carrier: f.carrier ? f.carrier.slice(0, 60) : null,
-    trackingNumber: f.trackingNumber ? f.trackingNumber.slice(0, 60) : null,
+    // الحقول مش موجودة في الفورم إلا مع "اتشحن": غيابها = سيب القيمة القديمة
+    ...(f.carrier !== undefined ? { carrier: f.carrier.slice(0, 60) || null } : {}),
+    ...(f.trackingNumber !== undefined
+      ? { trackingNumber: f.trackingNumber.slice(0, 60) || null }
+      : {}),
   });
   if (result !== "ok") {
     return renderOrder(c, id, {
@@ -396,13 +427,21 @@ ordersAdminRoutes.post("/orders/:id/status", requireAdmin("orders.update"), asyn
   if (["cancelled", "shipped", "returned"].includes(f.to)) {
     work.push(refreshProducts(db(c), [...new Set(data.items.map((i) => i.productId))]));
   }
-  await Promise.all(work);
-  // الفاتورة بتصدر تلقائياً مع التسليم لو بيانات البائع كاملة
+  await inBackground(c, Promise.all(work));
+  // الفاتورة بتصدر تلقائياً مع التسليم لو بيانات البائع كاملة. لو فشلت، الحالة اتغيّرت خلاص
+  // والموظف يقدر يصدرها بالزرار.
   if (f.to === "delivered") {
-    const settings = await getSettings(db(c));
-    if (invoicingReady(settings)) {
-      const inv = await issueInvoice(db(c), id, settings, me.id);
-      if (inv.ok && inv.created) await audit(c, "invoices.issued", "tax_document", inv.id);
+    try {
+      const settings = await getSettings(db(c));
+      if (invoicingReady(settings)) {
+        const inv = await issueInvoice(db(c), id, settings, me.id);
+        if (inv.ok && inv.created) await audit(c, "invoices.issued", "tax_document", inv.id);
+      }
+    } catch {
+      return renderOrder(c, id, {
+        tone: "danger",
+        text: 'الحالة اتغيّرت، لكن الفاتورة ما صدرتش. اضغط "إصدار الفاتورة".',
+      });
     }
   }
   return c.redirect(`/admin/orders/${id}`, 303);
@@ -443,7 +482,7 @@ ordersAdminRoutes.post("/orders/:id/cod-block", requireAdmin("customers.view_ful
 ordersAdminRoutes.post("/orders/:id/invoice", requireAdmin("orders.view"), async (c) => {
   const id = c.req.param("id");
   const me = admin(c);
-  if (!can(me.role, "finance.view") && !can(me.role, "orders.update")) return c.text("ممنوع", 403);
+  if (!canInvoice(me.role)) return c.text("ممنوع", 403);
   const result = await issueInvoice(db(c), id, await getSettings(db(c)), me.id);
   if (!result.ok) {
     const text = {
@@ -460,7 +499,7 @@ ordersAdminRoutes.post("/orders/:id/invoice", requireAdmin("orders.view"), async
 
 ordersAdminRoutes.get("/documents/:id", requireAdmin("orders.view"), async (c) => {
   const me = admin(c);
-  if (!can(me.role, "finance.view") && !can(me.role, "orders.update")) return c.text("ممنوع", 403);
+  if (!canInvoice(me.role)) return c.text("ممنوع", 403);
   const doc = await getDocument(db(c), c.req.param("id"));
   if (!doc) return c.notFound();
   return page(c, `فاتورة ${doc.number}`, <InvoiceView doc={doc} orderNumber={doc.orderNumber} />);
@@ -478,7 +517,12 @@ async function renderSettings(
   notice: { tone: "success" | "danger"; text: string } | null,
 ) {
   const s = await getSettings(db(c));
-  const [chain, failed] = await Promise.all([verifyChain(db(c)), failedEvents(db(c))]);
+  // التحقق من السلسلة بيقرا كل الفواتير، فبيشتغل بس لما المالك يطلبه (حد الـ CPU)
+  const verify = c.req.query("verify") === "1";
+  const [chain, failed] = await Promise.all([
+    verify ? verifyChain(db(c)) : Promise.resolve(null),
+    failedEvents(db(c)),
+  ]);
   return page(
     c,
     "إعدادات المتجر",
@@ -609,9 +653,15 @@ async function renderSettings(
       <Card title="فحوصات">
         <p class="text-sm">
           سلسلة الفواتير:{" "}
-          {chain.ok
-            ? `سليمة (${String(chain.checked)} فاتورة)`
-            : `فيها مشكلة عند الفاتورة رقم ${String(chain.brokenAt ?? 0)}`}
+          {chain === null ? (
+            <a class="underline" href="/admin/settings?verify=1">
+              افحص السلسلة
+            </a>
+          ) : chain.ok ? (
+            `سليمة (${String(chain.checked)} فاتورة)`
+          ) : (
+            `فيها مشكلة عند الفاتورة رقم ${String(chain.brokenAt ?? 0)}`
+          )}
         </p>
         <p class="text-sm">إشعارات فشلت نهائياً: {String(failed.length)}</p>
       </Card>

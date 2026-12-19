@@ -6,9 +6,17 @@ const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 export type TurnstileMode = "enforce" | "off" | "misconfigured";
 
-/** من غير مفتاح: التطوير والـ staging بيكمّلوا، لكن الإنتاج بيرفض الطلبات لحد ما المفتاح يتحط. */
-export function turnstileMode(environment: string, secret: string | undefined): TurnstileMode {
-  if (secret) return "enforce";
+/**
+ * من غير مفاتيح: التطوير والـ staging بيكمّلوا، لكن الإنتاج بيرفض الطلبات لحد ما المفاتيح تتحط.
+ * مفتاح واحد من الاتنين بس = إعداد ناقص (الويدجت مش هيظهر والتحقق هيفشل دايماً).
+ */
+export function turnstileMode(
+  environment: string,
+  secret: string | undefined,
+  siteKey: string | undefined,
+): TurnstileMode {
+  if (secret && siteKey) return "enforce";
+  if (secret || siteKey) return "misconfigured";
   return environment === "production" ? "misconfigured" : "off";
 }
 

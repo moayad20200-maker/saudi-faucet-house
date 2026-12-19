@@ -5,7 +5,7 @@
  *   لو أي خطوة فشلت (trigger المخزون أو الكوبون، أو تكرار الـ idempotency key) الكل بيترجع.
  * - القراءات اللي فيها JOIN بـ Promise.all مش db.batch (مشكلة أسماء الأعمدة، شوف catalog/service.ts).
  */
-import { and, count, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { brands, productVariants, products } from "../../db/catalog";
 import {
@@ -37,7 +37,14 @@ export const CART_COOKIE = "sfh_cart";
 export const CART_TTL_S = 60 * 60 * 24 * 30;
 export const MAX_LINE_QTY = 20;
 export const MAX_CART_LINES = 30;
-const IP_ORDERS_PER_DAY = 10;
+/** عالي شوية عشان شبكات الموبايل (CGNAT) بتشارك نفس الـ IP بين عملاء كتير. */
+const IP_ORDERS_PER_DAY = 30;
+const ITEMS_PER_INSERT = 5;
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
 const DAY_MS = 86_400_000;
 
 // ───────────────────────── السلة ─────────────────────────
@@ -138,7 +145,7 @@ export type AddResult = "added" | "unavailable" | "limited" | "full";
 /** إضافة للسلة: الكمية ما تعدّيش المتاح ولا حد السطر. */
 export async function addToCart(
   db: Db,
-  cartId: string,
+  cart: string | (() => Promise<string>),
   variantId: string,
   qty: number,
   now = Date.now(),
@@ -158,6 +165,7 @@ export async function addToCart(
   if (!found) return "unavailable";
   const available = Math.max(0, found.v.stockQty - found.v.reservedQty);
   if (available === 0) return "unavailable";
+  const cartId = typeof cart === "string" ? cart : await cart();
   const [existing, lines] = await Promise.all([
     db
       .select({ qty: cartItems.qty })
@@ -182,13 +190,14 @@ export async function addToCart(
 
 export async function setCartQty(db: Db, cartId: string, variantId: string, qty: number) {
   const where = and(eq(cartItems.cartId, cartId), eq(cartItems.variantId, variantId));
-  if (!Number.isFinite(qty) || qty <= 0) {
+  const whole = Number.isFinite(qty) ? Math.floor(qty) : 0;
+  if (whole < 1) {
     await db.delete(cartItems).where(where);
     return;
   }
   await db
     .update(cartItems)
-    .set({ qty: Math.min(Math.floor(qty), MAX_LINE_QTY) })
+    .set({ qty: Math.min(whole, MAX_LINE_QTY) })
     .where(where);
 }
 
@@ -313,6 +322,8 @@ export interface PlaceOrderInput {
   readonly note: string | null;
   readonly couponCode: string | null;
   readonly idempotencyKey: string;
+  /** رابط الطلب السري: بيتحسب من مفتاح الـ idempotency (HMAC) عشان الضغطة المكررة ترجع لنفس الطلب. */
+  readonly accessToken: string;
   readonly ipHash: string;
   readonly locale: "ar" | "en";
   readonly encryptionKey: string;
@@ -353,6 +364,16 @@ function errorText(err: unknown): string {
     current = current.cause;
   }
   return parts.join(" | ");
+}
+
+/** رقم الطلب اللي اتسجل بنفس مفتاح الضغطة (لو موجود). */
+export async function orderNumberForIdempotency(db: Db, key: string): Promise<string | null> {
+  const [row] = await db
+    .select({ number: orders.number })
+    .from(orders)
+    .where(eq(orders.idempotencyKey, key))
+    .limit(1);
+  return row?.number ?? null;
 }
 
 export async function placeOrder(db: Db, input: PlaceOrderInput): Promise<PlaceOrderResult> {
@@ -424,7 +445,7 @@ export async function placeOrder(db: Db, input: PlaceOrderInput): Promise<PlaceO
     ? deliveryWindow(now, s.processingDays, rate.minDays, rate.maxDays, ref.holidays)
     : null;
   const addressEnc = await encryptField(JSON.stringify(input.address), input.encryptionKey);
-  const token = randomToken(24);
+  const token = input.accessToken;
   const accessTokenHash = await sha256Hex(token);
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -462,7 +483,8 @@ export async function placeOrder(db: Db, input: PlaceOrderInput): Promise<PlaceO
         updatedAt: now,
         statusChangedAt: now,
       }),
-      db.insert(orderItems).values(
+      // D1: أقصى 100 parameter للجملة، وكل سطر 16 ← دفعات من 5 سطور (كلها جوه نفس الـ batch).
+      ...chunk(
         lines.map((l, i) => {
           const pl = q.lines[i];
           return {
@@ -484,7 +506,8 @@ export async function placeOrder(db: Db, input: PlaceOrderInput): Promise<PlaceO
             weightG: l.weightG,
           };
         }),
-      ),
+        ITEMS_PER_INSERT,
+      ).map((rows) => db.insert(orderItems).values(rows)),
       // الحجز: الـ trigger بيرفض لو المحجوز عدّى المخزون (طلبين في نفس اللحظة).
       ...lines.map((l) =>
         db
@@ -506,7 +529,16 @@ export async function placeOrder(db: Db, input: PlaceOrderInput): Promise<PlaceO
         nextAttemptAt: now,
         createdAt: now,
       }),
-      db.delete(cartItems).where(eq(cartItems.cartId, input.cartId)),
+      // البنود اللي اتطلبت بس (بند اتضاف من تاب تاني يفضل في السلة)
+      db.delete(cartItems).where(
+        and(
+          eq(cartItems.cartId, input.cartId),
+          inArray(
+            cartItems.variantId,
+            lines.map((l) => l.variantId),
+          ),
+        ),
+      ),
       ...(coupon && q.discount > 0
         ? [
             db

@@ -50,9 +50,16 @@ export async function getSettings(db: DrizzleD1Database): Promise<StoreSettings>
   } catch {
     stored = {};
   }
-  // أي مفتاح قديم أو تالف بيرجع للافتراضي بدل ما يوقف المتجر.
+  // كل حقل لوحده: الحقل التالف بس بيرجع للافتراضي (مش كل الإعدادات)، والباقي بيفضل زي ما هو.
   const parsed = settingsSchema.safeParse(stored);
-  return parsed.success ? parsed.data : settingsSchema.parse({});
+  if (parsed.success) return parsed.data;
+  const source = stored && typeof stored === "object" ? (stored as Record<string, unknown>) : {};
+  const safe: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(settingsSchema.shape)) {
+    if (field.safeParse(source[key]).success) safe[key] = source[key];
+    else console.warn(`store settings: invalid field ${key}, using default`);
+  }
+  return settingsSchema.parse(safe);
 }
 
 export async function saveSettings(

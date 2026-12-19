@@ -219,3 +219,14 @@ describe("ZATCA QR and hash chain", () => {
     expect(a).toMatch(/^[0-9a-f]{64}$/);
   });
 });
+
+describe("turnstileMode", () => {
+  it("مفتاح واحد من الاتنين = إعداد ناقص", async () => {
+    const { turnstileMode } = await import("../../src/lib/security/turnstile");
+    expect(turnstileMode("production", "s", "k")).toBe("enforce");
+    expect(turnstileMode("development", "s", undefined)).toBe("misconfigured");
+    expect(turnstileMode("development", undefined, "k")).toBe("misconfigured");
+    expect(turnstileMode("development", undefined, undefined)).toBe("off");
+    expect(turnstileMode("production", undefined, undefined)).toBe("misconfigured");
+  });
+});

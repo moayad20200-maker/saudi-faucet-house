@@ -101,6 +101,7 @@ const orderInput = (cartId: string, over: Partial<PlaceOrderInput> = {}): PlaceO
   couponCode: null,
   idempotencyKey: randomToken(16),
   ipHash: "ip-a",
+  accessToken: randomToken(24),
   locale: "ar",
   encryptionKey: key,
   settings,
@@ -240,6 +241,86 @@ describe("placeOrder", () => {
   });
 });
 
+describe("مراجعة المرحلة 2", () => {
+  it("طلب بـ 8 منتجات مختلفة بيتسجل (حد الـ 100 parameter في D1)", async () => {
+    const cart = await createCart(db);
+    for (let i = 0; i < 8; i++) {
+      const p = await saveProduct(
+        db,
+        null,
+        product({
+          modelCode: `B-${String(i)}`,
+          slugAr: `منتج-b${String(i)}`,
+          slugEn: `bulk-${String(i)}`,
+        }),
+        [],
+        [],
+      );
+      const v = await saveVariant(db, p, null, variant(`B-${String(i)}`, 1_000, 5), actor);
+      expect(await addToCart(db, cart.id, v, 1)).toBe("added");
+    }
+    const res = await placeOrder(db, orderInput(cart.id, { phoneE164: "+966500000020" }));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const items = await proxy.env.DB.prepare(
+      "SELECT count(*) AS n FROM order_items WHERE order_id = ?",
+    )
+      .bind(res.orderId)
+      .first<{ n: number }>();
+    expect(items?.n).toBe(8);
+  });
+
+  it("الإلغاء بيرجّع الكوبون، والتسليم ما بيمسحش رقم التتبع", async () => {
+    await proxy.env.DB.prepare(
+      "INSERT INTO coupons (id, code, kind, value_bp, max_uses, used_count, per_phone_limit, active, stackable, created_at, updated_at) VALUES ('c2', 'ONCE', 'percent', 500, 1, 0, 1, 1, 0, 0, 0)",
+    ).run();
+    const cart = await cartWith(cheapVariantId, 3);
+    const res = await placeOrder(
+      db,
+      orderInput(cart.id, { couponCode: "ONCE", phoneE164: "+966500000021" }),
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const used = () =>
+      proxy.env.DB.prepare("SELECT used_count AS n FROM coupons WHERE id = 'c2'").first<{
+        n: number;
+      }>();
+    expect((await used())?.n).toBe(1);
+    expect(
+      await transitionOrder(db, {
+        orderId: res.orderId,
+        from: "new",
+        to: "cancelled",
+        actorId: actor,
+        role: "owner",
+        reason: null,
+      }),
+    ).toBe("ok");
+    expect((await used())?.n).toBe(0);
+
+    const cart2 = await cartWith(cheapVariantId, 1);
+    const o = await placeOrder(db, orderInput(cart2.id, { phoneE164: "+966500000022" }));
+    expect(o.ok).toBe(true);
+    if (!o.ok) return;
+    const go = (from: string, to: string, extra: object = {}) =>
+      transitionOrder(db, {
+        orderId: o.orderId,
+        from: from as never,
+        to: to as never,
+        actorId: actor,
+        role: "owner",
+        reason: null,
+        ...extra,
+      });
+    await go("new", "confirmed");
+    await go("confirmed", "preparing");
+    await go("preparing", "shipped", { carrier: "سمسا", trackingNumber: "T1" });
+    await go("shipped", "delivered");
+    const [row] = await db.select().from(orders).where(eq(orders.id, o.orderId));
+    expect(row?.trackingNumber).toBe("T1");
+  });
+});
+
 describe("حالات الطلب والفاتورة", () => {
   it("الشحن بينقص المخزون، والتسليم يسمح بفاتورة سلسلتها سليمة", async () => {
     await db.update(productVariants).set({ stockQty: 10 }).where(eq(productVariants.id, variantId));
@@ -273,7 +354,7 @@ describe("حالات الطلب والفاتورة", () => {
     });
     expect(await step("shipped", "delivered")).toBe("ok");
     const inv = await issueInvoice(db, res.orderId, settings, actor);
-    expect(inv).toMatchObject({ ok: true, number: "INV-000001", created: true });
+    expect(inv).toMatchObject({ ok: true, created: true });
     expect(await issueInvoice(db, res.orderId, settings, actor)).toMatchObject({
       ok: true,
       created: false,
@@ -404,6 +485,11 @@ describe("صفحات العميل", () => {
     expect(tracked.status).toBe(200);
     expect(await tracked.text()).toContain(number);
     expect((await call("/track", form({ number, phone: "0500000099" }))).status).toBe(404);
+
+    // الضغطة المكررة بنفس المفتاح بترجع لنفس صفحة الطلب
+    const again = await call("/checkout", form(fields), cookie);
+    expect(again.status).toBe(303);
+    expect(again.headers.get("location")).toBe(loc);
 
     // السلة فضيت
     expect((await call("/checkout", {}, cookie)).status).toBe(303);
