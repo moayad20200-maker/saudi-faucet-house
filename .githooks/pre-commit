@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Git hook (لأي commit، حتى لو من برّه Claude): فحص الأسرار + كل الفحوصات والاختبارات.
+set -e
+node .claude/hooks/secret-scan.mjs --staged
+npm run --silent check
