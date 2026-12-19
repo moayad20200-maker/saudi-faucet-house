@@ -39,7 +39,8 @@ systemRoutes.get("/robots.txt", (c) => {
 /** وضع الصيانة: الزوار بيشوفوا صفحة 503، والإدارة و/health شغالين عادي. */
 export const maintenanceMode: MiddlewareHandler<AppEnv> = async (c, next) => {
   const path = c.req.path;
-  const exempt = path === "/health" || path === "/robots.txt" || path.startsWith("/admin");
+  const exempt =
+    path === "/health" || path === "/robots.txt" || path === "/admin" || path.startsWith("/admin/");
   if (!c.get("config").MAINTENANCE_MODE || exempt) {
     await next();
     return;

@@ -1,12 +1,13 @@
-import { and, count, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, ne, or, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import * as OTPAuth from "otpauth";
 import { adminSessions, adminUsers, loginAttempts } from "../../db/schema";
 import type { AppConfig } from "../../env";
 import {
   decryptField,
+  dummyPasswordHash,
   encryptField,
-  hashPassword,
+  hmacHex,
   randomToken,
   sha256Hex,
   verifyPassword,
@@ -17,19 +18,57 @@ export const SESSION_COOKIE = "__Host-sfh_admin";
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // أقصى عمر للجلسة
 export const SESSION_IDLE_MS = 2 * 60 * 60 * 1000; // خروج تلقائي بعد ساعتين من غير نشاط
 const PENDING_MFA_TTL_MS = 10 * 60 * 1000; // وقت إدخال كود الـ TOTP بعد كلمة السر
-const LOCK_AFTER_FAILURES = 5;
-const LOCK_MS = 15 * 60 * 1000;
-const IP_WINDOW_MS = 15 * 60 * 1000;
-const IP_MAX_ATTEMPTS = 20;
+const WINDOW_MS = 15 * 60 * 1000;
+// الحماية من التخمين على 3 مستويات (المراجعة: ما ينفعش حد يقفل حساب المالك من برّه):
+const PAIR_MAX_FAILURES = 5; // لكل (حساب + IP): يوقف المهاجم من غير ما يأثر على المالك من جهازه
+const IP_MAX_FAILURES = 20; // لكل IP على كل الحسابات
+const ACCOUNT_LOCK_FAILURES = 50; // قفل عام للحساب لو التخمين جاي من IPs كتير
+const ACCOUNT_LOCK_MS = 15 * 60 * 1000;
+export const TOTP_MAX_FAILURES = 5; // أكواد غلط في نفس الجلسة، وبعدها الجلسة بتتمسح
 const TOTP_ISSUER = "Saudi Faucet House";
 
 type Db = DrizzleD1Database;
 
 export type LoginResult =
   | { ok: true; token: string; needsTotpSetup: boolean }
-  | { ok: false; reason: "invalid" | "locked" | "rate_limited" };
+  | { ok: false; reason: "invalid" | "throttled" };
 
-let dummyHash: string | null = null;
+/** بصمة الإيميل (HMAC) اللي بتتخزن في login_attempts بدل الإيميل نفسه. */
+async function emailKey(email: string, config: AppConfig): Promise<string> {
+  return (await hmacHex(`login:${email}`, config.HMAC_KEY)).slice(0, 32);
+}
+
+/** هل الـ IP ده (أو الحساب ده من الـ IP ده) عدّى الحد؟ استعلام واحد. */
+async function isThrottled(db: Db, ipHash: string, key: string, now: number): Promise<boolean> {
+  const [row] = await db
+    .select({
+      ip: sql<number>`coalesce(sum(${loginAttempts.ipHash} = ${ipHash}), 0)`,
+      pair: sql<number>`coalesce(sum(${loginAttempts.ipHash} = ${ipHash} AND ${loginAttempts.email} = ${key}), 0)`,
+    })
+    .from(loginAttempts)
+    .where(
+      and(
+        eq(loginAttempts.success, false),
+        gt(loginAttempts.at, now - WINDOW_MS),
+        or(eq(loginAttempts.ipHash, ipHash), eq(loginAttempts.email, key)),
+      ),
+    );
+  return (row?.ip ?? 0) >= IP_MAX_FAILURES || (row?.pair ?? 0) >= PAIR_MAX_FAILURES;
+}
+
+/** محاولة فاشلة على حساب موجود: القفل العام بيرجع يتحسب من الأول بعد ما مدته تخلص. */
+function bumpAccountFailures(db: Db, userId: string, now: number) {
+  const expired = sql`(${adminUsers.lockedUntil} IS NOT NULL AND ${adminUsers.lockedUntil} <= ${now})`;
+  const next = sql`(CASE WHEN ${expired} THEN 1 ELSE ${adminUsers.failedAttempts} + 1 END)`;
+  return db
+    .update(adminUsers)
+    .set({
+      failedAttempts: next,
+      lockedUntil: sql`CASE WHEN ${next} >= ${ACCOUNT_LOCK_FAILURES} THEN ${now + ACCOUNT_LOCK_MS} WHEN ${expired} THEN NULL ELSE ${adminUsers.lockedUntil} END`,
+      updatedAt: now,
+    })
+    .where(eq(adminUsers.id, userId));
+}
 
 export async function login(
   db: Db,
@@ -38,63 +77,36 @@ export async function login(
 ): Promise<LoginResult> {
   const now = Date.now();
   const email = input.email.trim().toLowerCase();
+  const key = await emailKey(email, config);
 
-  const recent = await db
-    .select({ n: count() })
-    .from(loginAttempts)
-    .where(
-      and(
-        eq(loginAttempts.ipHash, input.ipHash),
-        eq(loginAttempts.success, false),
-        gt(loginAttempts.at, now - IP_WINDOW_MS),
-      ),
-    );
-  if ((recent[0]?.n ?? 0) >= IP_MAX_ATTEMPTS) return { ok: false, reason: "rate_limited" };
+  // لما الحد يتعدّى: ولا قراءة للحساب ولا كتابة (عشان الإغراق ما يستهلكش حصة D1).
+  // نفس الرد للإيميل الموجود وغير الموجود.
+  if (await isThrottled(db, input.ipHash, key, now)) return { ok: false, reason: "throttled" };
 
   const [user] = await db.select().from(adminUsers).where(eq(adminUsers.email, email)).limit(1);
-
   const record = (success: boolean) =>
-    db.insert(loginAttempts).values({ ipHash: input.ipHash, email, success, at: now });
+    db.insert(loginAttempts).values({ ipHash: input.ipHash, email: key, success, at: now });
 
-  if (!user?.isActive) {
-    // نفس الوقت تقريباً سواء الإيميل موجود أو لأ، عشان ما نكشفش الحسابات.
-    dummyHash ??= await hashPassword(
-      "dummy-password",
+  if (!user?.isActive || (user.lockedUntil !== null && user.lockedUntil > now)) {
+    // نفس التكلفة تقريباً في كل الحالات، عشان التوقيت ما يكشفش الحسابات.
+    await verifyPassword(
+      input.password,
       config.PASSWORD_PEPPER,
-      config.PBKDF2_ITERATIONS,
+      dummyPasswordHash(config.PBKDF2_ITERATIONS),
     );
-    await verifyPassword(input.password, config.PASSWORD_PEPPER, dummyHash);
     await record(false);
-    return { ok: false, reason: "invalid" };
-  }
-
-  if (user.lockedUntil !== null && user.lockedUntil > now) {
-    await record(false);
-    return { ok: false, reason: "locked" };
+    return { ok: false, reason: user?.isActive ? "throttled" : "invalid" };
   }
 
   const valid = await verifyPassword(input.password, config.PASSWORD_PEPPER, user.passwordHash);
   if (!valid) {
-    await db.batch([
-      db
-        .update(adminUsers)
-        .set({
-          failedAttempts: sql`${adminUsers.failedAttempts} + 1`,
-          lockedUntil: sql`CASE WHEN ${adminUsers.failedAttempts} + 1 >= ${LOCK_AFTER_FAILURES} THEN ${now + LOCK_MS} ELSE ${adminUsers.lockedUntil} END`,
-          updatedAt: now,
-        })
-        .where(eq(adminUsers.id, user.id)),
-      record(false),
-    ]);
+    await db.batch([bumpAccountFailures(db, user.id, now), record(false)]);
     return { ok: false, reason: "invalid" };
   }
 
+  // كلمة السر الصح لوحدها ما بتصفّرش العدّاد؛ ده بيحصل بعد الـ TOTP.
   const token = randomToken();
   await db.batch([
-    db
-      .update(adminUsers)
-      .set({ failedAttempts: 0, lockedUntil: null, updatedAt: now })
-      .where(eq(adminUsers.id, user.id)),
     db.insert(adminSessions).values({
       id: crypto.randomUUID(),
       tokenHash: await sha256Hex(token),
@@ -174,50 +186,80 @@ export async function beginTotpSetup(
   return { secretBase32: secret.base32, uri: totp.toString() };
 }
 
+export type TotpResult =
+  { ok: true; token: string; enrolled: boolean } | { ok: false; ended: boolean };
+
 /**
  * التحقق من كود الـ TOTP (أو تأكيد التفعيل). عند النجاح: الجلسة بتتقفل على توكن جديد
  * (منع session fixation) والكود ما ينفعش يتستخدم تاني (afterCounter).
+ * عند الفشل: بيتحسب على الجلسة والـ IP والحساب، وبعد TOTP_MAX_FAILURES الجلسة بتتمسح.
  */
 export async function verifyTotp(
   db: Db,
   config: AppConfig,
   session: SessionInfo,
   code: string,
-): Promise<{ ok: true; token: string; enrolled: boolean } | { ok: false }> {
-  if (!/^\d{6}$/.test(code)) return { ok: false };
+  ipHash: string,
+): Promise<TotpResult> {
+  const now = Date.now();
+  const key = await emailKey(session.admin.email, config);
+  if (await isThrottled(db, ipHash, key, now)) {
+    await logout(db, session.admin.sessionId);
+    return { ok: false, ended: true };
+  }
+
   const [user] = await db
     .select()
     .from(adminUsers)
     .where(eq(adminUsers.id, session.admin.id))
     .limit(1);
-  if (!user) return { ok: false };
+  if (!user) return { ok: false, ended: false };
 
   const enrolling = user.totpSecretEnc === null;
   const secretEnc = enrolling ? session.pendingTotpEnc : user.totpSecretEnc;
-  if (!secretEnc) return { ok: false };
 
-  const totp = new OTPAuth.TOTP({
-    issuer: TOTP_ISSUER,
-    label: user.email,
-    secret: OTPAuth.Secret.fromBase32(await decryptField(secretEnc, config.ENCRYPTION_KEY)),
-  });
-  const timestamp = Date.now();
-  const delta = totp.validate({
-    token: code,
-    timestamp,
-    window: 1,
-    ...(user.totpLastCounter !== null ? { afterCounter: user.totpLastCounter } : {}),
-  });
-  if (delta === null) return { ok: false };
-  const usedCounter = totp.counter({ timestamp }) + delta;
+  let usedCounter: number | null = null;
+  if (secretEnc && /^\d{6}$/.test(code)) {
+    const totp = new OTPAuth.TOTP({
+      issuer: TOTP_ISSUER,
+      label: user.email,
+      secret: OTPAuth.Secret.fromBase32(await decryptField(secretEnc, config.ENCRYPTION_KEY)),
+    });
+    const delta = totp.validate({
+      token: code,
+      timestamp: now,
+      window: 1,
+      ...(user.totpLastCounter !== null ? { afterCounter: user.totpLastCounter } : {}),
+    });
+    if (delta !== null) usedCounter = totp.counter({ timestamp: now }) + delta;
+  }
+
+  if (usedCounter === null) {
+    const [, , counted] = await db.batch([
+      bumpAccountFailures(db, user.id, now),
+      db.insert(loginAttempts).values({ ipHash, email: key, success: false, at: now }),
+      db
+        .update(adminSessions)
+        .set({ totpFailures: sql`${adminSessions.totpFailures} + 1` })
+        .where(eq(adminSessions.id, session.admin.sessionId))
+        .returning({ failures: adminSessions.totpFailures }),
+    ]);
+    if ((counted[0]?.failures ?? TOTP_MAX_FAILURES) >= TOTP_MAX_FAILURES) {
+      await logout(db, session.admin.sessionId);
+      return { ok: false, ended: true };
+    }
+    return { ok: false, ended: false };
+  }
 
   // تحديث شرطي: لو كود تاني بنفس الـ counter اتقبل في نفس اللحظة، واحد بس ينجح.
   const updated = await db
     .update(adminUsers)
     .set({
       totpLastCounter: usedCounter,
-      lastLoginAt: timestamp,
-      updatedAt: timestamp,
+      failedAttempts: 0,
+      lockedUntil: null,
+      lastLoginAt: now,
+      updatedAt: now,
       ...(enrolling ? { totpSecretEnc: secretEnc } : {}),
     })
     .where(
@@ -229,19 +271,32 @@ export async function verifyTotp(
       ),
     )
     .returning({ id: adminUsers.id });
-  if (updated.length === 0) return { ok: false };
+  if (updated.length === 0) return { ok: false, ended: false };
 
   const token = randomToken();
-  await db
-    .update(adminSessions)
-    .set({
-      tokenHash: await sha256Hex(token),
-      mfaPassed: true,
-      pendingTotpEnc: null,
-      lastSeenAt: timestamp,
-      expiresAt: timestamp + SESSION_TTL_MS,
-    })
-    .where(eq(adminSessions.id, session.admin.sessionId));
+  await db.batch([
+    db
+      .update(adminSessions)
+      .set({
+        tokenHash: await sha256Hex(token),
+        mfaPassed: true,
+        pendingTotpEnc: null,
+        totpFailures: 0,
+        lastSeenAt: now,
+        expiresAt: now + SESSION_TTL_MS,
+      })
+      .where(eq(adminSessions.id, session.admin.sessionId)),
+    // أول تفعيل: أي جلسة تانية اتفتحت قبل الـ 2FA بتتقفل.
+    db
+      .delete(adminSessions)
+      .where(
+        and(
+          eq(adminSessions.adminUserId, user.id),
+          ne(adminSessions.id, session.admin.sessionId),
+          enrolling ? sql`1 = 1` : sql`${adminSessions.mfaPassed} = 0`,
+        ),
+      ),
+  ]);
   return { ok: true, token, enrolled: enrolling };
 }
 

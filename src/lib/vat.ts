@@ -30,8 +30,13 @@ export function lineTotals(line: LineInput): LineTotals {
   if (!Number.isSafeInteger(line.qty) || line.qty <= 0) {
     throw new RangeError("الكمية لازم تكون رقم صحيح موجب");
   }
+  if (line.unitPrice < 0) throw new RangeError("السعر ما ينفعش يكون سالب");
   const discount = line.discount ?? halalas(0);
-  const gross = halalas(Math.max(0, line.unitPrice * line.qty - discount));
+  const lineTotal = line.unitPrice * line.qty;
+  if (discount < 0 || discount > lineTotal) {
+    throw new RangeError("خصم السطر لازم يكون بين صفر وإجمالي السطر");
+  }
+  const gross = halalas(lineTotal - discount);
   const vat = vatFromGross(gross);
   return { gross, vat, net: halalas(gross - vat) };
 }
@@ -56,12 +61,15 @@ export function documentTotals(lines: readonly LineInput[]): DocumentTotals {
 /**
  * توزيع خصم على السطور بنسبة إجمالي كل سطر (largest remainder):
  * مجموع الأنصبة = الخصم بالظبط، ومفيش سطر ياخد أكتر من إجماليه.
+ * خصم أكبر من الإجمالي أو وزن سالب = خطأ (الحد الأقصى للخصم مسؤولية اللي بينادي).
  */
 export function allocateDiscount(discount: Halalas, weights: readonly Halalas[]): Halalas[] {
   const total = weights.reduce<number>((a, w) => a + w, 0);
   if (discount < 0) throw new RangeError("الخصم ما ينفعش يكون سالب");
+  if (weights.some((w) => w < 0)) throw new RangeError("الأوزان ما ينفعش تكون سالبة");
+  if (discount > total) throw new RangeError("الخصم أكبر من الإجمالي");
   if (total === 0 || discount === 0) return weights.map(() => halalas(0));
-  const capped = BigInt(Math.min(discount, total));
+  const capped = BigInt(discount);
   const big = BigInt(total);
   // BigInt عشان capped × w ممكن يعدّي 2^53 في الطلبات الكبيرة
   const raw = weights.map((w, i) => {

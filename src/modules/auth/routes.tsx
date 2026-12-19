@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { z } from "zod";
 import { t } from "../../i18n";
@@ -10,6 +10,12 @@ import { clearSessionCookie, currentSession, setSessionCookie } from "./middlewa
 import { beginTotpSetup, login, logout, verifyTotp } from "./service";
 
 const m = t("ar");
+
+/** حد سريع لكل IP (Workers Rate Limiting binding) قبل أي قراءة أو كتابة في D1. */
+async function underBurstLimit(c: Context<AppEnv>): Promise<boolean> {
+  const { success } = await c.env.AUTH_LIMITER.limit({ key: `auth:${c.get("ipHash")}` });
+  return success;
+}
 
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
@@ -110,6 +116,9 @@ authRoutes.post("/login", async (c) => {
   if (!parsed.success) {
     return c.html(<LoginPage noindex={noindex} error={m.loginFailed} />, 400);
   }
+  if (!(await underBurstLimit(c))) {
+    return c.html(<LoginPage noindex={noindex} error={m.tooManyAttempts} />, 429);
+  }
   const db = drizzle(c.env.DB);
   const result = await login(db, config, {
     ...parsed.data,
@@ -117,19 +126,20 @@ authRoutes.post("/login", async (c) => {
     userAgent: c.req.header("user-agent") ?? null,
   });
   if (!result.ok) {
-    const error =
-      result.reason === "locked"
-        ? m.accountLocked
-        : result.reason === "rate_limited"
-          ? m.tooManyAttempts
-          : m.loginFailed;
+    if (result.reason === "throttled") {
+      // من غير audit هنا: الإغراق ما يملاش سجل النشاط ولا حصة الكتابة.
+      return c.html(
+        <LoginPage noindex={noindex} error={m.tooManyAttempts} email={parsed.data.email} />,
+        429,
+      );
+    }
     await writeAudit(db, null, c.get("ipHash"), {
       action: "auth.login_failed",
       meta: { reason: result.reason },
     });
     return c.html(
-      <LoginPage noindex={noindex} error={error} email={parsed.data.email} />,
-      result.reason === "invalid" ? 401 : 429,
+      <LoginPage noindex={noindex} error={m.loginFailed} email={parsed.data.email} />,
+      401,
     );
   }
   setSessionCookie(c, result.token);
@@ -160,11 +170,21 @@ authRoutes.post("/2fa", async (c) => {
   const session = await currentSession(c);
   if (!session) return c.redirect("/admin/login", 303);
   if (session.mfaPassed) return c.redirect("/admin", 303);
+  if (!(await underBurstLimit(c))) {
+    return c.html(<TotpPage noindex={!config.ALLOW_INDEXING} error={m.tooManyAttempts} />, 429);
+  }
   const form = await c.req.parseBody();
   const code = typeof form.code === "string" ? form.code.replace(/\s/g, "") : "";
-  const result = await verifyTotp(db, config, session, code);
+  const result = await verifyTotp(db, config, session, code, c.get("ipHash"));
   if (!result.ok) {
-    await writeAudit(db, session.admin, c.get("ipHash"), { action: "auth.totp_failed" });
+    await writeAudit(db, session.admin, c.get("ipHash"), {
+      action: "auth.totp_failed",
+      ...(result.ended ? { meta: { sessionEnded: true } } : {}),
+    });
+    if (result.ended) {
+      clearSessionCookie(c);
+      return c.html(<LoginPage noindex={!config.ALLOW_INDEXING} error={m.tooManyAttempts} />, 429);
+    }
     const setup = session.hasTotp ? undefined : await beginTotpSetup(db, config, session);
     return c.html(
       <TotpPage

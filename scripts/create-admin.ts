@@ -2,8 +2,8 @@
  * إنشاء حساب إدارة (أول مالك مثلاً). كلمة السر بتتعمل hash هنا بنفس طريقة الـ Worker،
  * والـ SQL بيتنفّذ بـ wrangler. كلمة السر ما بتتكتبش في أي ملف ولا في سجل الأوامر.
  *
- * محلياً:
- *   ADMIN_EMAIL=... ADMIN_NAME=... ADMIN_PASSWORD=... npm run admin:create
+ * محلياً: حط ADMIN_EMAIL و ADMIN_NAME و ADMIN_PASSWORD في .dev.vars (مش في سطر الأمر
+ * عشان ما تتسجلش في shell history)، وبعدها: npm run admin:create، وامسح ADMIN_PASSWORD من الملف.
  * على staging (بعد ما PASSWORD_PEPPER يتحط كـ Wrangler Secret بنفس القيمة في متغير البيئة):
  *   ... npm run admin:create -- --env staging --remote
  * التحقق بخطوتين بيتفعّل إجبارياً أول مرة الحساب يدخل.

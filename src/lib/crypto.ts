@@ -126,3 +126,11 @@ export async function verifyPassword(
   const candidate = await derive(password, pepper, hexToBytes(saltHex), iterations);
   return timingSafeEqual(candidate, hash);
 }
+
+/**
+ * hash وهمي بنفس الشكل والتكلفة عند التحقق، من غير ما نحسب PBKDF2 مرتين.
+ * بيستخدم لما الإيميل مش موجود، عشان الوقت يبقى زي الحساب الحقيقي.
+ */
+export function dummyPasswordHash(iterations: number): string {
+  return ["pbkdf2-sha256", String(iterations), randomToken(16), randomToken(32)].join(SEP);
+}

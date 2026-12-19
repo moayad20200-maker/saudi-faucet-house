@@ -22,6 +22,13 @@
       "when": 1797703704044,
       "tag": "0002_session_pending_totp",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797704628184,
+      "tag": "0003_auth_hardening",
+      "breakpoints": true
     }
   ]
 }

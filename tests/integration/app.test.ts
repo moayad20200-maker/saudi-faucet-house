@@ -42,9 +42,11 @@ async function call(
   init: RequestInit = {},
   cookie = "",
   overrides: Partial<Bindings> = {},
+  ip?: string,
 ) {
   const headers = new Headers(init.headers);
   if (cookie) headers.set("cookie", cookie);
+  if (ip) headers.set("cf-connecting-ip", ip);
   return app.request(`${BASE}${path}`, { ...init, headers }, { ...env, ...overrides });
 }
 
@@ -87,6 +89,8 @@ beforeAll(async () => {
   }
   env = {
     ...proxy.env,
+    // الحد السريع بيتجرّب لوحده تحت؛ هنا مفتوح عشان باقي الاختبارات تبعت طلبات كتير.
+    AUTH_LIMITER: { limit: () => Promise.resolve({ success: true }) },
     ENVIRONMENT: "development",
     ALLOW_INDEXING: "false",
     MAINTENANCE_MODE: "false",
@@ -172,9 +176,58 @@ describe("admin auth", () => {
     );
   });
 
-  it("locks the account after 5 failures, even with the right password", async () => {
-    for (let i = 0; i < 5; i++) await call("/admin/login", loginBody(lockee.email, wrongSecret));
-    expect((await call("/admin/login", loginBody(lockee.email, lockee.secret))).status).toBe(429);
+  it("throttles an account from one IP after 5 failures without locking out other IPs", async () => {
+    const attacker = "203.0.113.9";
+    for (let i = 0; i < 5; i++) {
+      await call("/admin/login", loginBody(lockee.email, wrongSecret), "", {}, attacker);
+    }
+    const blocked = await call(
+      "/admin/login",
+      loginBody(lockee.email, lockee.secret),
+      "",
+      {},
+      attacker,
+    );
+    expect(blocked.status).toBe(429);
+    // صاحب الحساب من جهاز تاني لسه يقدر يدخل
+    const other = await call(
+      "/admin/login",
+      loginBody(lockee.email, lockee.secret),
+      "",
+      {},
+      "198.51.100.7",
+    );
+    expect(other.status).toBe(303);
+  });
+
+  it("gives the same throttled answer for unknown emails (no account enumeration)", async () => {
+    const ip = "203.0.113.10";
+    for (let i = 0; i < 5; i++) {
+      await call("/admin/login", loginBody("ghost2@test.local", wrongSecret), "", {}, ip);
+    }
+    const res = await call("/admin/login", loginBody("ghost2@test.local", wrongSecret), "", {}, ip);
+    expect(res.status).toBe(429);
+  });
+
+  it("does not write audit rows while an IP is throttled", async () => {
+    const ip = "203.0.113.11";
+    for (let i = 0; i < 20; i++) {
+      await call("/admin/login", loginBody(`x${String(i)}@test.local`, wrongSecret), "", {}, ip);
+    }
+    const count = () =>
+      env.DB.prepare("SELECT count(*) AS n FROM audit_log").first<{ n: number }>();
+    const before = await count();
+    for (let i = 0; i < 5; i++) {
+      const res = await call("/admin/login", loginBody("y@test.local", wrongSecret), "", {}, ip);
+      expect(res.status).toBe(429);
+    }
+    expect((await count())?.n).toBe(before?.n);
+  });
+
+  it("burst limiter (Rate Limiting binding) blocks before touching the database", async () => {
+    const closed = { AUTH_LIMITER: { limit: () => Promise.resolve({ success: false }) } };
+    const res = await call("/admin/login", loginBody(owner.email, owner.secret), "", closed);
+    expect(res.status).toBe(429);
   });
 
   it("password alone does not open the dashboard (2FA required)", async () => {
@@ -195,6 +248,21 @@ describe("admin auth", () => {
     const again = await call("/admin/login", loginBody(owner.email, owner.secret));
     const reuse = await call("/admin/2fa", post({ code: totp.generate() }), cookieFrom(again));
     expect(reuse.status).toBe(401);
+  });
+
+  it("ends the pending session after 5 wrong TOTP codes", async () => {
+    const ip = "203.0.113.12";
+    const res = await call("/admin/login", loginBody(owner.email, owner.secret), "", {}, ip);
+    const pending = cookieFrom(res);
+    for (let i = 0; i < 4; i++) {
+      expect((await call("/admin/2fa", post({ code: "000000" }), pending, {}, ip)).status).toBe(
+        401,
+      );
+    }
+    expect((await call("/admin/2fa", post({ code: "000000" }), pending, {}, ip)).status).toBe(429);
+    const after = await call("/admin/2fa", {}, pending, {}, ip);
+    expect(after.status).toBe(303);
+    expect(after.headers.get("location")).toBe("/admin/login");
   });
 
   it("enforces role permissions (supplier cannot open activity log or styleguide)", async () => {

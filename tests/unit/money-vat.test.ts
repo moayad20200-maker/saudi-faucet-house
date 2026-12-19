@@ -53,8 +53,11 @@ describe("VAT (15% inclusive, half-up per line)", () => {
     expect(t.net + t.vat).toBe(t.gross);
   });
 
-  it("never lets a discount make a line negative", () => {
-    expect(lineTotals({ unitPrice: h(1000), qty: 1, discount: h(5000) }).gross).toBe(0);
+  it("rejects a discount above the line total, a negative discount, or a negative price", () => {
+    expect(() => lineTotals({ unitPrice: h(1000), qty: 1, discount: h(5000) })).toThrow(RangeError);
+    expect(() => lineTotals({ unitPrice: h(1000), qty: 1, discount: h(-1) })).toThrow(RangeError);
+    expect(() => lineTotals({ unitPrice: h(-1), qty: 1 })).toThrow(RangeError);
+    expect(lineTotals({ unitPrice: h(1000), qty: 1, discount: h(1000) }).gross).toBe(0);
   });
 
   it("document VAT is the sum of line VATs (3 × 10.00 SAR as separate lines = 3.90)", () => {
@@ -81,9 +84,11 @@ describe("allocateDiscount (largest remainder)", () => {
     expect(parts).toEqual([34, 33, 33]);
   });
 
-  it("caps at the total and handles zero weights", () => {
-    expect(allocateDiscount(h(5000), [h(1000), h(2000)])).toEqual([1000, 2000]);
-    expect(allocateDiscount(h(100), [h(0), h(0)])).toEqual([0, 0]);
+  it("rejects a discount above the total or negative weights; full discount is exact", () => {
+    expect(() => allocateDiscount(h(5000), [h(1000), h(2000)])).toThrow(RangeError);
+    expect(() => allocateDiscount(h(10), [h(100), h(-5)])).toThrow(RangeError);
+    expect(allocateDiscount(h(3000), [h(1000), h(2000)])).toEqual([1000, 2000]);
+    expect(allocateDiscount(h(0), [h(0), h(0)])).toEqual([0, 0]);
   });
 
   it("stays exact for very large orders (no float overflow)", () => {

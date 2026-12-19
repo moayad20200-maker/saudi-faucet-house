@@ -49,6 +49,8 @@ export const adminSessions = sqliteTable(
     mfaPassed: integer("mfa_passed", { mode: "boolean" }).notNull().default(false),
     // سر TOTP مؤقت (متشفّر) أثناء أول تفعيل، لحد ما المستخدم يأكده بكود صحيح.
     pendingTotpEnc: text("pending_totp_enc"),
+    // عدد أكواد TOTP الغلط في الجلسة دي؛ عند الحد الجلسة بتتمسح (منع التخمين).
+    totpFailures: integer("totp_failures").notNull().default(0),
     ipHash: text("ip_hash"),
     userAgent: text("user_agent"),
     createdAt: integer("created_at").notNull(),
@@ -67,11 +69,15 @@ export const loginAttempts = sqliteTable(
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     ipHash: text("ip_hash").notNull(),
+    // HMAC للإيميل (مش الإيميل نفسه): بيكفي للحد لكل (حساب + IP) من غير ما نخزن بيانات شخصية.
     email: text("email"),
     success: integer("success", { mode: "boolean" }).notNull(),
     at: integer("at").notNull(),
   },
-  (t) => [index("login_attempts_ip_at_idx").on(t.ipHash, t.at)],
+  (t) => [
+    index("login_attempts_ip_at_idx").on(t.ipHash, t.at),
+    index("login_attempts_email_at_idx").on(t.email, t.at),
+  ],
 );
 
 /** سجل النشاط: append-only (trigger في الـ migration بيمنع UPDATE وDELETE). من غير بيانات شخصية. */

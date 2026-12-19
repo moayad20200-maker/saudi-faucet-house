@@ -3,16 +3,23 @@ import { z } from "zod";
 /**
  * قراءة متغيرات البيئة والأسرار والتحقق منها مرة واحدة لكل طلب.
  * الأسرار (PASSWORD_PEPPER, ENCRYPTION_KEY, HMAC_KEY) بتيجي من Wrangler Secrets،
- * ومحلياً من ملف .dev.vars (متجاهل في git). الأسماء في .env.example.
+ * ومحلياً من ملف .dev.vars (متجاهل في git). الأسماء في README.
  */
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/, "لازم 64 حرف hex");
 
 const configSchema = z.object({
   ENVIRONMENT: z.enum(["development", "staging", "production"]),
-  SITE_URL: z.string(),
+  // فاضي لحد ما يبقى فيه دومين؛ من غير "/" في الآخر.
+  SITE_URL: z
+    .union([z.url({ protocol: /^https?$/ }), z.literal("")])
+    .transform((v) => v.replace(/\/+$/, "")),
   ALLOW_INDEXING: z.enum(["true", "false"]).transform((v) => v === "true"),
   MAINTENANCE_MODE: z.enum(["true", "false"]).transform((v) => v === "true"),
-  PBKDF2_ITERATIONS: z.coerce.number().int().min(10_000).max(1_000_000),
+  PBKDF2_ITERATIONS: z.coerce
+    .number()
+    .int()
+    .min(10_000)
+    .max(100_000) /* سقف آمن لـ Web Crypto في Workers */,
   PASSWORD_PEPPER: z.string().min(32),
   ENCRYPTION_KEY: hex64,
   HMAC_KEY: hex64,

@@ -15,6 +15,8 @@ import type { AppEnv } from "./types";
 export function createApp() {
   const app = new Hono<AppEnv>();
 
+  // 0) هيدرز الأمان أول حاجة، عشان حتى صفحة الخطأ (لو الإعدادات ناقصة) تطلع بيها.
+  app.use(securityHeaders);
   // 1) الإعدادات واللغة وبصمة الـ IP (HMAC، مش الـ IP نفسه).
   app.use(async (c, next) => {
     const config = readConfig(c.env);
@@ -24,7 +26,6 @@ export function createApp() {
     c.set("ipHash", (await hmacHex(ip, config.HMAC_KEY)).slice(0, 32));
     await next();
   });
-  app.use(securityHeaders);
   app.use(robotsHeader);
   // 2) CSRF: أي POST من فورم لازم يكون من نفس الدومين (Origin / Sec-Fetch-Site).
   app.use(csrf());

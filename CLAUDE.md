@@ -72,3 +72,6 @@ Vitest + Playwright · ESLint + Prettier.
 | 2026-12-19 | push الـ tags ممنوع من بروكسي السحابة (403): الـ tags محلية بس، ما تعيدش المحاولة | سياسة البيئة |
 | 2026-12-19 | `.env.example` محمي من التعديل بقاعدة الأمان؛ أسماء المتغيرات موثّقة في README | قاعدة Read(./.env.*) |
 | 2026-12-19 | CSP من غير أي inline (حتى `style=""`)؛ أي JS هيبقى ملفات في `public/` | الأمان |
+| 2026-12-19 | حماية الدخول: Rate Limiting binding `AUTH_LIMITER` (10/دقيقة/IP) + 5 فشل لكل (حساب+IP) + 20 لكل IP + قفل عام بعد 50؛ 5 أكواد TOTP غلط = الجلسة تتمسح؛ `login_attempts.email` = HMAC | مراجعة 1أ: `docs/phase-1/1a-review-ar.md` |
+| 2026-12-19 | CSRF في اللوحة = فحص Origin/Sec-Fetch-Site + SameSite=Strict (بدل double-submit في القرار 8)؛ الـ token هيتضاف مع فورمات المتجر | مراجعة 1أ #11 |
+| 2026-12-19 | البحث: FTS5 + trigram مدعوم في D1 (3 حروف على الأقل). جدول FTS بيمنع الـ export العادي، فهو بيتبني من `products.search_text` وبيتشال قبل النسخة الاحتياطية | توثيق Cloudflare |
