@@ -1,0 +1,1 @@
+ALTER TABLE `admin_sessions` ADD `pending_totp_enc` text;

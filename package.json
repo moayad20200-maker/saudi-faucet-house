@@ -12,7 +12,14 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
-    "prepare": "git config core.hooksPath .githooks || true"
+    "prepare": "git config core.hooksPath .githooks || true",
+    "build:css": "tailwindcss -i styles/app.css -o public/assets/app.css --minify",
+    "dev": "npm run build:css && wrangler dev",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "types": "wrangler types --env-interface CloudflareBindings --strict-vars=false",
+    "deploy:staging": "npm run check && npm run build:css && wrangler deploy --env staging",
+    "admin:create": "node --experimental-strip-types --env-file-if-exists=.dev.vars scripts/create-admin.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

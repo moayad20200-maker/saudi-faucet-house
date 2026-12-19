@@ -1,0 +1,143 @@
+import type { FC, PropsWithChildren } from "hono/jsx";
+import { dir, t } from "../i18n";
+import type { Locale } from "../lib/dates";
+
+interface BaseProps {
+  locale: Locale;
+  title: string;
+  noindex: boolean;
+  /** الرابط المقابل باللغة التانية (لزرار تبديل اللغة). */
+  altHref?: string;
+}
+
+const Document: FC<PropsWithChildren<BaseProps & { bodyClass?: string }>> = ({
+  locale,
+  title,
+  noindex,
+  children,
+  bodyClass = "",
+}) => (
+  <html lang={locale} dir={dir(locale)}>
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <title>{title}</title>
+      {noindex ? <meta name="robots" content="noindex, nofollow" /> : null}
+      <link
+        rel="preload"
+        href="/fonts/plex-arabic-arabic-400.woff2"
+        as="font"
+        type="font/woff2"
+        crossorigin=""
+      />
+      <link rel="stylesheet" href="/assets/app.css" />
+    </head>
+    <body class={`min-h-screen bg-surface text-ink antialiased ${bodyClass}`}>{children}</body>
+  </html>
+);
+
+/** واجهة المتجر. */
+export const StoreLayout: FC<PropsWithChildren<BaseProps>> = (props) => {
+  const m = t(props.locale);
+  const home = props.locale === "en" ? "/en" : "/";
+  return (
+    <Document {...props}>
+      <a
+        href="#main"
+        class="sr-only focus:not-sr-only focus:absolute focus:m-2 focus:rounded focus:bg-ink focus:p-2 focus:text-white"
+      >
+        {props.locale === "ar" ? "انتقل للمحتوى" : "Skip to content"}
+      </a>
+      <header class="border-b border-line">
+        <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5">
+          <a href={home} class="flex flex-col leading-tight">
+            <span class="text-2xl font-bold">{m.storeNameShort}</span>
+            <span class="text-[11px] tracking-[3px] text-muted">SAUDI FAUCET HOUSE</span>
+          </a>
+          {props.altHref ? (
+            <a
+              href={props.altHref}
+              class="rounded-pill border border-line-strong px-4 py-2 text-sm font-semibold hover:bg-surface-2"
+              lang={props.locale === "ar" ? "en" : "ar"}
+            >
+              {m.switchLanguage}
+            </a>
+          ) : null}
+        </div>
+      </header>
+      <main id="main">{props.children}</main>
+      <footer class="mt-16 border-t border-line">
+        <div class="mx-auto max-w-6xl px-6 py-8 text-sm text-muted">© {m.storeName}</div>
+      </footer>
+    </Document>
+  );
+};
+
+/** صفحة بسيطة في النص (دخول الإدارة، الأخطاء، الصيانة). */
+export const CenteredLayout: FC<PropsWithChildren<BaseProps>> = (props) => (
+  <Document {...props} bodyClass="bg-surface-2">
+    <main id="main" class="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-12">
+      {props.children}
+    </main>
+  </Document>
+);
+
+export interface AdminNavItem {
+  href: string;
+  label: string;
+  active: boolean;
+}
+
+/** لوحة التحكم. */
+export const AdminLayout: FC<
+  PropsWithChildren<
+    BaseProps & { nav: readonly AdminNavItem[]; userName: string; roleLabel: string }
+  >
+> = (props) => {
+  const m = t(props.locale);
+  return (
+    <Document {...props} bodyClass="bg-surface-2">
+      <header class="border-b border-line bg-surface">
+        <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <div class="flex items-center gap-3">
+            <span class="text-lg font-bold">{m.storeNameShort}</span>
+            <span class="rounded-pill bg-surface-3 px-3 py-1 text-xs font-semibold">
+              {m.adminTitle}
+            </span>
+          </div>
+          <div class="flex items-center gap-3 text-sm">
+            <span>
+              {props.userName} · <span class="text-muted">{props.roleLabel}</span>
+            </span>
+            <form method="post" action="/admin/logout">
+              <button
+                type="submit"
+                class="rounded-pill border border-line-strong px-4 py-2 font-semibold hover:bg-surface-2"
+              >
+                {m.logout}
+              </button>
+            </form>
+          </div>
+        </div>
+        <nav aria-label={m.adminTitle} class="mx-auto max-w-7xl px-6">
+          <ul class="flex flex-wrap gap-1">
+            {props.nav.map((item) => (
+              <li>
+                <a
+                  href={item.href}
+                  aria-current={item.active ? "page" : undefined}
+                  class={`inline-block border-b-2 px-3 py-3 text-sm font-semibold ${item.active ? "border-ink" : "border-transparent text-muted hover:text-ink"}`}
+                >
+                  {item.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </header>
+      <main id="main" class="mx-auto max-w-7xl px-6 py-8">
+        {props.children}
+      </main>
+    </Document>
+  );
+};

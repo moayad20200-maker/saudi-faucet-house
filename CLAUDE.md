@@ -11,7 +11,7 @@
 - المالك بيدير من مصر (UTC+2)، والشريك السعودي مسؤول عن الجانب القانوني.
 - مفيش دومين لسه: `SITE_URL` متغير بيئة، وممنوع أي رابط ثابت. `ALLOW_INDEXING=false` ← كل الصفحات noindex.
 
-## الـ Stack (مبدئي، يتأكد في المرحلة 0)
+## الـ Stack (اتأكد؛ KV وR2 وQueues مؤجلين لحد ما يلزم وبموافقة على التكلفة)
 Cloudflare Workers · Hono + TypeScript strict (SSR) · D1 + Drizzle (migrations مرقّمة) · FTS5 + توحيد الحروف العربية ·
 R2 + Image Resizing · KV + Cache API · Queues + Cron · Tailwind (RTL-first) · Alpine.js/htmx · Turnstile · Zod ·
 Vitest + Playwright · ESLint + Prettier.
@@ -66,3 +66,9 @@ Vitest + Playwright · ESLint + Prettier.
 | 2026-12-19 | المالك: كمّل من غير موافقات، والسؤال بس في الفلوس والإطلاق | طلب المالك |
 | 2026-12-19 | قاعدة الضريبة لكل سطر half-up بالأعداد الصحيحة اتعتمدت مبدئياً | المرحلة 0 |
 | 2026-12-19 | لوحة اتجاهات التصميم: https://claude.ai/artifact/A9dnUSztZRSHPS3t6cL2nb (خاصة بالمالك) | مخرجات المرحلة 0 |
+| 2026-12-19 | Hono **5** (ESM، `c.req.query()` ممكن ترجع undefined)، Zod 4 (`z.email()`)، Tailwind 4 (`@theme`) | أحدث نسخ مستقرة وقت البدء |
+| 2026-12-19 | اختبارات التكامل بـ wrangler `getPlatformProxy({persist:false})` + `app.request()` بدل vitest-pool-workers | الأخيرة مش متوافقة مع Vitest 5 |
+| 2026-12-19 | Context7 خلص حصته الشهرية: التوثيق من GitHub الرسمي (raw.githubusercontent.com) و cloudflare-docs | بديل لحد ما الحصة ترجع |
+| 2026-12-19 | push الـ tags ممنوع من بروكسي السحابة (403): الـ tags محلية بس، ما تعيدش المحاولة | سياسة البيئة |
+| 2026-12-19 | `.env.example` محمي من التعديل بقاعدة الأمان؛ أسماء المتغيرات موثّقة في README | قاعدة Read(./.env.*) |
+| 2026-12-19 | CSP من غير أي inline (حتى `style=""`)؛ أي JS هيبقى ملفات في `public/` | الأمان |

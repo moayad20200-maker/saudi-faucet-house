@@ -58,6 +58,48 @@ async function derive(
   return bytesToHex(new Uint8Array(bits));
 }
 
+/** تشفير حقل حساس (زي سر الـ TOTP) بـ AES-256-GCM. المفتاح 32 byte بصيغة hex من Wrangler Secrets. */
+async function aesKey(keyHex: string): Promise<CryptoKey> {
+  const raw = hexToBytes(keyHex);
+  if (raw.length !== 32) throw new Error("ENCRYPTION_KEY لازم يكون 32 byte (64 حرف hex)");
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+export async function encryptField(plain: string, keyHex: string): Promise<string> {
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  crypto.getRandomValues(iv);
+  const data = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    await aesKey(keyHex),
+    encoder.encode(plain),
+  );
+  return `v1.${bytesToHex(iv)}.${bytesToHex(new Uint8Array(data))}`;
+}
+
+export async function decryptField(stored: string, keyHex: string): Promise<string> {
+  const [version, ivHex, dataHex] = stored.split(".");
+  if (version !== "v1" || !ivHex || !dataHex) throw new Error("صيغة تشفير غير معروفة");
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: hexToBytes(ivHex) },
+    await aesKey(keyHex),
+    hexToBytes(dataHex),
+  );
+  return new TextDecoder().decode(plain);
+}
+
+/** HMAC-SHA256 (لـ ip_hash وغيره): ما ينفعش يترجع للأصل من غير المفتاح. */
+export async function hmacHex(message: string, keyHex: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    hexToBytes(keyHex),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(message));
+  return bytesToHex(new Uint8Array(sig));
+}
+
 const SEP = "$";
 
 export async function hashPassword(
