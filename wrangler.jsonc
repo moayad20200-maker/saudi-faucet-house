@@ -1,0 +1,66 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "saudi-faucet-house",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": false },
+  "observability": { "enabled": true },
+  // التطوير المحلي (wrangler dev): قاعدة D1 محلية، مفيش أي اتصال بحساب Cloudflare.
+  "vars": {
+    "ENVIRONMENT": "development",
+    "SITE_URL": "http://localhost:8787",
+    "ALLOW_INDEXING": "false",
+    "MAINTENANCE_MODE": "false",
+    "PBKDF2_ITERATIONS": "100000",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sfh-dev",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "triggers": { "crons": [] },
+  "env": {
+    // database_id بيتحط بعد إنشاء القواعد على Cloudflare (محتاج توكن شغال).
+    "staging": {
+      "name": "saudi-faucet-house-staging",
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "SITE_URL": "",
+        "ALLOW_INDEXING": "false",
+        "MAINTENANCE_MODE": "false",
+        "PBKDF2_ITERATIONS": "100000",
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "sfh-staging",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations",
+        },
+      ],
+    },
+    "production": {
+      "name": "saudi-faucet-house",
+      "vars": {
+        "ENVIRONMENT": "production",
+        "SITE_URL": "",
+        "ALLOW_INDEXING": "false",
+        "MAINTENANCE_MODE": "false",
+        "PBKDF2_ITERATIONS": "100000",
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "sfh-production",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations",
+        },
+      ],
+    },
+  },
+}

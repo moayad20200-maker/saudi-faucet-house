@@ -13,3 +13,4 @@ test-results/
 playwright-report/
 *.log
 .DS_Store
+public/assets/app.css

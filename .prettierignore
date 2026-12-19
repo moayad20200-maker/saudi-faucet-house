@@ -5,3 +5,6 @@ dist/
 .wrangler/
 *.md
 docs/design/
+worker-configuration.d.ts
+migrations/meta/
+public/assets/

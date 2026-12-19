@@ -12,6 +12,8 @@ export default defineConfig(
     ".wrangler/",
     "playwright-report/",
     "test-results/",
+    "worker-configuration.d.ts",
+    "public/assets/",
   ]),
   js.configs.recommended,
   { languageOptions: { globals: { ...globals.node } } },

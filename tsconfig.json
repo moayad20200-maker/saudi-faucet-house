@@ -15,8 +15,17 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowJs": true,
-    "checkJs": false
+    "checkJs": false,
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx"
   },
-  "include": ["src", "tests", ".claude/hooks/**/*.ts", "*.ts"],
+  "include": [
+    "src",
+    "tests",
+    "scripts",
+    "worker-configuration.d.ts",
+    ".claude/hooks/**/*.ts",
+    "*.ts"
+  ],
   "exclude": ["node_modules", "dist"]
 }
