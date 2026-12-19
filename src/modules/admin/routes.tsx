@@ -1,46 +1,16 @@
-import { Hono, type Context } from "hono";
-import type { Child } from "hono/jsx";
+import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { t } from "../../i18n";
 import { formatDateTime, formatGregorianDate, formatHijriDate } from "../../lib/dates";
 import { formatAmount, halalas } from "../../lib/money";
 import { lineTotals } from "../../lib/vat";
 import { Alert, Badge, Button, Card, Field, LinkButton, Price, Table } from "../../ui/components";
-import { AdminLayout } from "../../ui/layout";
 import type { AdminContext, AppEnv } from "../../types";
 import { recentAudit } from "../audit/service";
 import { requireAdmin } from "../auth/middleware";
-import { can, type Permission } from "./rbac";
+import { page } from "./page";
 
 const m = t("ar");
-
-const NAV: readonly { href: string; label: string; permission: Permission }[] = [
-  { href: "/admin", label: m.dashboard, permission: "dashboard.view" },
-  { href: "/admin/activity", label: m.activity, permission: "activity.view" },
-  { href: "/admin/styleguide", label: m.styleguide, permission: "styleguide.view" },
-];
-
-function page(c: Context<AppEnv>, title: string, content: Child) {
-  const admin = c.get("admin") as AdminContext;
-  const path = c.req.path;
-  return c.html(
-    <AdminLayout
-      locale="ar"
-      title={`${title} · ${m.adminTitle}`}
-      noindex
-      userName={admin.name}
-      roleLabel={m.roles[admin.role]}
-      nav={NAV.filter((n) => can(admin.role, n.permission)).map((n) => ({
-        href: n.href,
-        label: n.label,
-        active: n.href === path,
-      }))}
-    >
-      <h1 class="mb-6 text-2xl font-bold">{title}</h1>
-      {content}
-    </AdminLayout>,
-  );
-}
 
 export const adminRoutes = new Hono<AppEnv>();
 

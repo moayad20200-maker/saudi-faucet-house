@@ -57,6 +57,12 @@ const ar = {
     "auth.login_failed": "محاولة دخول فاشلة",
     "auth.totp_failed": "رمز تحقق غير صحيح",
     "auth.totp_enrolled": "تفعيل التحقق بخطوتين",
+    "catalog.product_saved": "حفظ منتج",
+    "catalog.product_deleted": "حذف منتج",
+    "catalog.variant_saved": "حفظ نوع منتج",
+    "catalog.variant_deleted": "حذف نوع منتج",
+    "catalog.brand_saved": "حفظ براند",
+    "catalog.category_saved": "حفظ قسم",
   },
 } as const;
 
@@ -120,6 +126,12 @@ const en: Messages = {
     "auth.login_failed": "Failed sign-in",
     "auth.totp_failed": "Wrong verification code",
     "auth.totp_enrolled": "Turned on two-step verification",
+    "catalog.product_saved": "Product saved",
+    "catalog.product_deleted": "Product deleted",
+    "catalog.variant_saved": "Variant saved",
+    "catalog.variant_deleted": "Variant deleted",
+    "catalog.brand_saved": "Brand saved",
+    "catalog.category_saved": "Category saved",
   },
 };
 

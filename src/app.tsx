@@ -5,6 +5,7 @@ import { readConfig } from "./env";
 import { localeFromPath, t } from "./i18n";
 import { hmacHex } from "./lib/crypto";
 import { robotsHeader, securityHeaders } from "./lib/security/headers";
+import { catalogAdminRoutes } from "./modules/catalog/admin-routes";
 import { adminRoutes } from "./modules/admin/routes";
 import { authRoutes } from "./modules/auth/routes";
 import { storefrontRoutes } from "./modules/storefront/routes";
@@ -34,6 +35,7 @@ export function createApp() {
   app.route("/", systemRoutes);
   app.route("/admin", authRoutes);
   app.route("/admin", adminRoutes);
+  app.route("/admin", catalogAdminRoutes);
   app.route("/", storefrontRoutes);
 
   app.notFound((c) => {

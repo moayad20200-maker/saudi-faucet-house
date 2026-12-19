@@ -50,7 +50,8 @@ export const Field: FC<{
   value?: string;
   required?: boolean;
   autocomplete?: string;
-  inputmode?: "numeric" | "email" | "text" | "tel";
+  inputmode?: "numeric" | "decimal" | "email" | "text" | "tel";
+  placeholder?: string;
   dirOverride?: "ltr" | "rtl";
   error?: string;
   hint?: string;
@@ -85,6 +86,69 @@ export const Field: FC<{
     </div>
   );
 };
+
+const controlClass =
+  "min-h-12 rounded-xl border border-line-strong bg-surface px-4 text-base outline-none focus:border-ink";
+
+export const SelectField: FC<{
+  label: string;
+  name: string;
+  options: readonly { value: string; label: string }[];
+  value?: string | null;
+  hint?: string;
+  required?: boolean;
+}> = ({ label, name, options, value, hint, required }) => {
+  const id = `f-${name}`;
+  return (
+    <div class="flex flex-col gap-2">
+      <label for={id} class="text-sm font-semibold">
+        {label}
+      </label>
+      <select id={id} name={name} required={required} class={controlClass}>
+        {options.map((o) => (
+          <option value={o.value} selected={o.value === (value ?? "")}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {hint ? <p class="text-sm text-muted">{hint}</p> : null}
+    </div>
+  );
+};
+
+export const TextAreaField: FC<{
+  label: string;
+  name: string;
+  value?: string | null;
+  rows?: number;
+  hint?: string;
+  dirOverride?: "ltr" | "rtl";
+}> = ({ label, name, value, rows = 4, hint, dirOverride }) => {
+  const id = `f-${name}`;
+  return (
+    <div class="flex flex-col gap-2">
+      <label for={id} class="text-sm font-semibold">
+        {label}
+      </label>
+      <textarea id={id} name={name} rows={rows} dir={dirOverride} class={`${controlClass} py-3`}>
+        {value ?? ""}
+      </textarea>
+      {hint ? <p class="text-sm text-muted">{hint}</p> : null}
+    </div>
+  );
+};
+
+export const CheckboxField: FC<{
+  label: string;
+  name: string;
+  value: string;
+  checked?: boolean;
+}> = ({ label, name, value, checked }) => (
+  <label class="inline-flex min-h-11 cursor-pointer items-center gap-3 text-sm">
+    <input type="checkbox" name={name} value={value} checked={checked} class="size-5 accent-ink" />
+    {label}
+  </label>
+);
 
 type Tone = "info" | "success" | "warning" | "danger";
 const toneClass: Record<Tone, string> = {

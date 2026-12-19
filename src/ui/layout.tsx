@@ -36,8 +36,21 @@ const Document: FC<PropsWithChildren<BaseProps & { bodyClass?: string }>> = ({
   </html>
 );
 
-/** واجهة المتجر. */
-export const StoreLayout: FC<PropsWithChildren<BaseProps>> = (props) => {
+export interface StoreNavItem {
+  href: string;
+  label: string;
+  active?: boolean;
+}
+
+/** واجهة المتجر. الـ nav (الأقسام) والبحث اختياريين عشان صفحات زي الصيانة. */
+export const StoreLayout: FC<
+  PropsWithChildren<
+    BaseProps & {
+      nav?: readonly StoreNavItem[];
+      search?: { action: string; placeholder: string; label: string; query?: string };
+    }
+  >
+> = (props) => {
   const m = t(props.locale);
   const home = props.locale === "en" ? "/en" : "/";
   return (
@@ -49,11 +62,32 @@ export const StoreLayout: FC<PropsWithChildren<BaseProps>> = (props) => {
         {props.locale === "ar" ? "انتقل للمحتوى" : "Skip to content"}
       </a>
       <header class="border-b border-line">
-        <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5">
+        <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
           <a href={home} class="flex flex-col leading-tight">
             <span class="text-2xl font-bold">{m.storeNameShort}</span>
             <span class="text-[11px] tracking-[3px] text-muted">SAUDI FAUCET HOUSE</span>
           </a>
+          {props.search ? (
+            <form
+              method="get"
+              action={props.search.action}
+              role="search"
+              class="order-last w-full md:order-none md:max-w-md md:flex-1"
+            >
+              <label for="q" class="sr-only">
+                {props.search.label}
+              </label>
+              <input
+                id="q"
+                name="q"
+                type="search"
+                value={props.search.query ?? ""}
+                placeholder={props.search.placeholder}
+                maxlength={100}
+                class="min-h-11 w-full rounded-pill border border-line-strong bg-surface-2 px-5 text-sm outline-none focus:border-ink"
+              />
+            </form>
+          ) : null}
           {props.altHref ? (
             <a
               href={props.altHref}
@@ -64,6 +98,26 @@ export const StoreLayout: FC<PropsWithChildren<BaseProps>> = (props) => {
             </a>
           ) : null}
         </div>
+        {props.nav?.length ? (
+          <nav
+            aria-label={props.locale === "ar" ? "الأقسام" : "Categories"}
+            class="mx-auto max-w-6xl px-6"
+          >
+            <ul class="-mb-px flex gap-6 overflow-x-auto text-sm whitespace-nowrap">
+              {props.nav.map((item) => (
+                <li>
+                  <a
+                    href={item.href}
+                    aria-current={item.active ? "page" : undefined}
+                    class={`inline-block border-b-2 py-3 ${item.active ? "border-ink font-semibold" : "border-transparent text-ink-soft hover:text-ink"}`}
+                  >
+                    {item.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        ) : null}
       </header>
       <main id="main">{props.children}</main>
       <footer class="mt-16 border-t border-line">
