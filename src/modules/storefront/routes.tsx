@@ -13,6 +13,8 @@ import { Alert, Badge, Price } from "../../ui/components";
 import { StoreLayout } from "../../ui/layout";
 import type { AppEnv } from "../../types";
 import { cm } from "../catalog/messages";
+import { km } from "../checkout/messages";
+import { cartCountFromCookie } from "../checkout/cart-cookie";
 import {
   descendantIds,
   findBySlug,
@@ -40,19 +42,22 @@ const otherLocale = (locale: Locale): Locale => (locale === "en" ? "ar" : "en");
 
 /** أقصى عدد قيم فلتر في الرابط (مواصفات أو براندات). */
 const MAX_FILTER_VALUES = 20;
-function shell(
+export async function shell(
   c: Context<AppEnv>,
   locale: Locale,
   opts: { title: string; altHref: string; cats: Category[]; activeCat?: string; query?: string },
   content: Child,
-  status: 200 | 404 = 200,
+  status: 200 | 404 | 422 | 429 = 200,
 ) {
   const m = t(locale);
   const k = cm(locale);
   const prefix = prefixOf(locale);
   const top = opts.cats.filter((x) => x.parentId === null);
+  const kk = km(locale);
+  const cartItemsCount = await cartCountFromCookie(c);
   return c.html(
     <StoreLayout
+      cart={{ href: `${prefix}/cart`, label: kk.cart, count: cartItemsCount }}
       locale={locale}
       title={`${opts.title} · ${m.storeName}`}
       noindex={!c.get("config").ALLOW_INDEXING}
@@ -569,6 +574,7 @@ function register(locale: Locale) {
       data.variants.find((v) => v.stockQty - v.reservedQty > 0) ??
       data.variants[0];
     const available = selected ? selected.stockQty - selected.reservedQty : 0;
+    const kk = km(locale);
     const description = locale === "en" ? p.descriptionEn : p.descriptionAr;
     const inBox = locale === "en" ? p.inTheBoxEn : p.inTheBoxAr;
     const relatedGroups = new Map<string, ListedProduct[]>();
@@ -656,13 +662,37 @@ function register(locale: Locale) {
                 <span class="text-success">{k.inStock}</span>
               )}
             </p>
-            <button
-              type="button"
-              disabled
-              class="min-h-12 cursor-not-allowed rounded-pill bg-ink px-6 font-semibold text-white opacity-50"
-            >
-              {k.addToCartSoon}
-            </button>
+            {selected && available > 0 ? (
+              <form method="post" action={`${prefix}/cart/add`} class="flex flex-wrap gap-3">
+                <input type="hidden" name="variantId" value={selected.id} />
+                <label class="sr-only" for="qty">
+                  {kk.qty}
+                </label>
+                <select
+                  id="qty"
+                  name="qty"
+                  class="min-h-12 rounded-pill border border-line-strong bg-surface px-4"
+                >
+                  {Array.from({ length: Math.min(available, 10) }, (_, i) => (
+                    <option value={String(i + 1)}>{String(i + 1)}</option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  class="min-h-12 flex-1 rounded-pill bg-ink px-6 font-semibold text-white hover:bg-ink-soft"
+                >
+                  {kk.addToCart}
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                disabled
+                class="min-h-12 cursor-not-allowed rounded-pill bg-ink px-6 font-semibold text-white opacity-50"
+              >
+                {kk.unavailable}
+              </button>
+            )}
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
               {p.warrantyMonths ? (
                 <>

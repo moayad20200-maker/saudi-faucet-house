@@ -48,6 +48,7 @@ export const StoreLayout: FC<
     BaseProps & {
       nav?: readonly StoreNavItem[];
       search?: { action: string; placeholder: string; label: string; query?: string };
+      cart?: { href: string; label: string; count: number };
     }
   >
 > = (props) => {
@@ -88,15 +89,31 @@ export const StoreLayout: FC<
               />
             </form>
           ) : null}
-          {props.altHref ? (
-            <a
-              href={props.altHref}
-              class="rounded-pill border border-line-strong px-4 py-2 text-sm font-semibold hover:bg-surface-2"
-              lang={props.locale === "ar" ? "en" : "ar"}
-            >
-              {m.switchLanguage}
-            </a>
-          ) : null}
+          <div class="flex items-center gap-2">
+            {props.cart ? (
+              <a
+                href={props.cart.href}
+                class="rounded-pill border border-line-strong px-4 py-2 text-sm font-semibold hover:bg-surface-2"
+                data-testid="cart-link"
+              >
+                {props.cart.label}
+                {props.cart.count > 0 ? (
+                  <span class="ms-2 rounded-pill bg-ink px-2 text-xs text-white">
+                    {String(props.cart.count)}
+                  </span>
+                ) : null}
+              </a>
+            ) : null}
+            {props.altHref ? (
+              <a
+                href={props.altHref}
+                class="rounded-pill border border-line-strong px-4 py-2 text-sm font-semibold hover:bg-surface-2"
+                lang={props.locale === "ar" ? "en" : "ar"}
+              >
+                {m.switchLanguage}
+              </a>
+            ) : null}
+          </div>
         </div>
         {props.nav?.length ? (
           <nav

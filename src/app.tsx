@@ -9,6 +9,8 @@ import { catalogAdminRoutes } from "./modules/catalog/admin-routes";
 import { adminRoutes } from "./modules/admin/routes";
 import { authRoutes } from "./modules/auth/routes";
 import { storefrontRoutes } from "./modules/storefront/routes";
+import { checkoutRoutes } from "./modules/checkout/routes";
+import { ordersAdminRoutes } from "./modules/orders/admin-routes";
 import { maintenanceMode, systemRoutes } from "./modules/system/routes";
 import { CenteredLayout } from "./ui/layout";
 import type { AppEnv } from "./types";
@@ -36,6 +38,8 @@ export function createApp() {
   app.route("/admin", authRoutes);
   app.route("/admin", adminRoutes);
   app.route("/admin", catalogAdminRoutes);
+  app.route("/admin", ordersAdminRoutes);
+  app.route("/", checkoutRoutes);
   app.route("/", storefrontRoutes);
 
   app.notFound((c) => {

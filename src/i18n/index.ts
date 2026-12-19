@@ -63,6 +63,15 @@ const ar = {
     "catalog.variant_deleted": "حذف نوع منتج",
     "catalog.brand_saved": "حفظ براند",
     "catalog.category_saved": "حفظ قسم",
+    "orders.status_changed": "تغيير حالة طلب",
+    "orders.tracking_updated": "تحديث تتبع شحنة",
+    "orders.cod_blocked": "حظر الدفع عند الاستلام",
+    "orders.cod_unblocked": "إلغاء حظر الدفع عند الاستلام",
+    "invoices.issued": "إصدار فاتورة",
+    "settings.saved": "حفظ الإعدادات",
+    "shipping.rate_saved": "حفظ سعر شحن",
+    "shipping.holidays_saved": "تعديل الإجازات",
+    "coupons.saved": "حفظ كوبون",
   },
 } as const;
 
@@ -132,6 +141,15 @@ const en: Messages = {
     "catalog.variant_deleted": "Variant deleted",
     "catalog.brand_saved": "Brand saved",
     "catalog.category_saved": "Category saved",
+    "orders.status_changed": "Order status changed",
+    "orders.tracking_updated": "Tracking updated",
+    "orders.cod_blocked": "Cash on delivery blocked",
+    "orders.cod_unblocked": "Cash on delivery unblocked",
+    "invoices.issued": "Invoice issued",
+    "settings.saved": "Settings saved",
+    "shipping.rate_saved": "Shipping rate saved",
+    "shipping.holidays_saved": "Holidays changed",
+    "coupons.saved": "Coupon saved",
   },
 };
 

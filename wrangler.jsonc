@@ -29,7 +29,8 @@
     { "name": "SEARCH_LIMITER", "namespace_id": "1011", "simple": { "limit": 20, "period": 60 } },
     { "name": "CHECKOUT_LIMITER", "namespace_id": "1021", "simple": { "limit": 5, "period": 60 } },
   ],
-  "triggers": { "crons": [] },
+  // كل 5 دقايق: إشعارات الـ outbox المتأخرة + تنظيف (مجاني: 5 crons للحساب).
+  "triggers": { "crons": ["*/5 * * * *"] },
   "env": {
     // database_id بيتحط بعد إنشاء القواعد على Cloudflare (محتاج توكن شغال).
     "staging": {

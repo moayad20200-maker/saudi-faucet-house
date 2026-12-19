@@ -17,5 +17,7 @@ export interface AppEnv {
     locale: Locale;
     ipHash: string;
     admin?: AdminContext;
+    /** الصفحة فيها ويدجت Turnstile (بيوسّع الـ CSP لدومينه بس). */
+    turnstile?: boolean;
   };
 }

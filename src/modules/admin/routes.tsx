@@ -9,14 +9,19 @@ import type { AdminContext, AppEnv } from "../../types";
 import { recentAudit } from "../audit/service";
 import { requireAdmin } from "../auth/middleware";
 import { page } from "./page";
+import { can } from "./rbac";
+import { km } from "../checkout/messages";
+import { statusCounts } from "../orders/service";
 
 const m = t("ar");
 
 export const adminRoutes = new Hono<AppEnv>();
 
-adminRoutes.get("/", requireAdmin("dashboard.view"), (c) => {
+adminRoutes.get("/", requireAdmin("dashboard.view"), async (c) => {
   const admin = c.get("admin") as AdminContext;
   const now = Date.now();
+  const db = drizzle(c.env.DB);
+  const counts = can(admin.role, "orders.view") ? await statusCounts(db) : null;
   return page(
     c,
     m.dashboard,
@@ -31,12 +36,25 @@ adminRoutes.get("/", requireAdmin("dashboard.view"), (c) => {
           </dd>
         </dl>
       </Card>
-      <Card title="المرحلة 1أ: الأساس">
-        <p class="text-sm leading-7 text-muted">
-          لوحة التحكم جاهزة بالدخول والتحقق بخطوتين والصلاحيات وسجل النشاط. الكتالوج والطلبات
-          بيتضافوا في المراحل الجاية.
-        </p>
-      </Card>
+      {counts ? (
+        <Card title="الطلبات">
+          <dl class="grid grid-cols-[1fr_auto] gap-x-6 gap-y-2 text-sm" data-testid="order-counts">
+            {(admin.role === "supplier"
+              ? (["confirmed", "preparing", "shipped"] as const)
+              : (["new", "confirmed", "preparing", "shipped"] as const)
+            ).map((s) => (
+              <>
+                <dt>
+                  <a class="underline" href={`/admin/orders?status=${s}`}>
+                    {km("ar").statuses[s]}
+                  </a>
+                </dt>
+                <dd class="font-bold">{String(counts[s] ?? 0)}</dd>
+              </>
+            ))}
+          </dl>
+        </Card>
+      ) : null}
     </div>,
   );
 });

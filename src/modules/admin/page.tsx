@@ -9,9 +9,13 @@ const m = t("ar");
 
 const NAV: readonly { href: string; label: string; permission: Permission }[] = [
   { href: "/admin", label: m.dashboard, permission: "dashboard.view" },
+  { href: "/admin/orders", label: "الطلبات", permission: "orders.view" },
   { href: "/admin/products", label: "المنتجات", permission: "products.view" },
   { href: "/admin/categories", label: "الأقسام", permission: "products.manage" },
   { href: "/admin/brands", label: "البراندات", permission: "products.manage" },
+  { href: "/admin/shipping", label: "الشحن", permission: "settings.manage" },
+  { href: "/admin/coupons", label: "الكوبونات", permission: "settings.manage" },
+  { href: "/admin/settings", label: "الإعدادات", permission: "settings.manage" },
   { href: "/admin/activity", label: m.activity, permission: "activity.view" },
   { href: "/admin/styleguide", label: m.styleguide, permission: "styleguide.view" },
 ];

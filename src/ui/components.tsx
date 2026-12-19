@@ -53,7 +53,7 @@ export const Field: FC<{
   inputmode?: "numeric" | "decimal" | "email" | "text" | "tel";
   placeholder?: string;
   dirOverride?: "ltr" | "rtl";
-  error?: string;
+  error?: string | undefined;
   hint?: string;
   maxlength?: number;
 }> = ({ label, name, type = "text", error, hint, dirOverride, ...rest }) => {
