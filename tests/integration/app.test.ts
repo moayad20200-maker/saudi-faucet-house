@@ -69,10 +69,11 @@ async function enroll(account: Account) {
   const key = /data-testid="totp-secret"[^>]*>([^<]+)</.exec(page)?.[1]?.replace(/\s/g, "") ?? "";
   expect(key).toMatch(/^[A-Z2-7]+$/);
   const totp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(key) });
-  const ok = await call("/admin/2fa", post({ code: totp.generate() }), pending);
+  const code = totp.generate();
+  const ok = await call("/admin/2fa", post({ code }), pending);
   expect(ok.status).toBe(303);
   expect(ok.headers.get("location")).toBe("/admin");
-  return { cookie: cookieFrom(ok), pending, totp };
+  return { cookie: cookieFrom(ok), pending, usedCode: code };
 }
 
 beforeAll(async () => {
@@ -238,7 +239,7 @@ describe("admin auth", () => {
   });
 
   it("enrolls TOTP, rotates the session token and blocks code reuse", async () => {
-    const { cookie, pending, totp } = await enroll(owner);
+    const { cookie, pending, usedCode } = await enroll(owner);
     expect(cookie).not.toBe(pending);
     expect((await call("/admin", {}, pending)).status).toBe(303); // التوكن المؤقت اتلغى
     const dash = await call("/admin", {}, cookie);
@@ -246,7 +247,7 @@ describe("admin auth", () => {
     expect(dash.headers.get("cache-control")).toBe("no-store");
 
     const again = await call("/admin/login", loginBody(owner.email, owner.secret));
-    const reuse = await call("/admin/2fa", post({ code: totp.generate() }), cookieFrom(again));
+    const reuse = await call("/admin/2fa", post({ code: usedCode }), cookieFrom(again));
     expect(reuse.status).toBe(401);
   });
 
