@@ -4,3 +4,4 @@ coverage/
 dist/
 .wrangler/
 *.md
+docs/design/

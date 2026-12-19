@@ -17,8 +17,9 @@ R2 + Image Resizing · KV + Cache API · Queues + Cron · Tailwind (RTL-first) �
 Vitest + Playwright · ESLint + Prettier.
 
 ## حالة المراحل
-- [x] الإعداد (0.5)، بانتظار موافقة المالك
-- [ ] المرحلة 0: التخطيط (ممنوع أي كود قبل الموافقة)
+- [x] الإعداد (0.5): خلص (المالك قال "كمل للآخر" يوم 2026-12-19)
+- [~] المرحلة 0: التخطيط اتسلّم (`docs/phase-0/` + لوحة التصميم)، **بانتظار موافقة المالك واختيار اتجاه التصميم**. ممنوع أي كود متجر قبل الموافقة.
+- ملاحظة: الريبو حالياً **public** (المالك عمله كده)، والمطلوب في PROMPT إنه private: سؤال مفتوح للمالك.
 
 ## قواعد إلزامية للأدوات
 1. **التوثيق قبل الكود:** قبل ما تستخدم أي API من مكتبة (Hono, Drizzle, Tailwind, Zod, Vitest, Playwright…) راجع توثيقها الحالي من **Context7** (`resolve-library-id` ثم `query-docs`). وأي حاجة تخص Cloudflare (Workers, D1, R2, KV, Queues, Wrangler) راجعها من **cloudflare-docs** و **cloudflare** MCP. ما تكتبش كود من الذاكرة.
@@ -47,6 +48,9 @@ Vitest + Playwright · ESLint + Prettier.
 
 ## قواعد البيانات الثابتة
 - المبالغ integer بالهللة، ومفيش float. الأوقات UTC وبتتعرض Asia/Riyadh. soft delete للمنتجات والطلبات.
+- **الضريبة (مقترح بانتظار الموافقة):** لكل سطر `vat = floor((gross*15 + 57) / 115)`، وضريبة الفاتورة = مجموع السطور، والشحن والـ COD سطور. التفاصيل في `docs/phase-0/03-review-ar.md`.
+- D1 من غير BEGIN/COMMIT: `batch()` + `UPDATE ... WHERE ... RETURNING` (موثّق).
+- `docs/phase-0/03-review-ar.md` بيعدّل الخطة والـ ERD، ولو فيه تعارض هو الصح.
 
 ## سجل القرارات
 | التاريخ | القرار | السبب |
@@ -54,3 +58,8 @@ Vitest + Playwright · ESLint + Prettier.
 | 2026-12-19 | Playwright MCP في السحابة بيستخدم Chromium المتثبت (`/opt/pw-browsers/chromium`) مع `--no-sandbox` | نسخة المتصفح اللي مع @playwright/mcp مش متثبتة في الحاوية |
 | 2026-12-19 | Prettier/ESLint (strictTypeChecked)/TypeScript strict/Vitest متثبتين، و`npm run check` هو بوابة الـ commit والـ deploy | البند 0.5 (ب) |
 | 2026-12-19 | D1 Time Travel على الخطة المجانية 7 أيام بس، فالنسخة اليومية على R2 ضرورية | توثيق Cloudflare |
+| 2026-12-19 | الجلسات والسلة في D1 + Workers Rate Limiting binding بدل KV | حد الكتابة في KV المجاني 1000/يوم |
+| 2026-12-19 | مقاسات الصور بتتولد مرة واحدة وقت الرفع بدل Image Resizing لكل طلب | حد 5000 تحويل/شهر |
+| 2026-12-19 | PDF الفاتورة عن طريق Browser Run ويتخزن في R2 | حد 10ms CPU |
+| 2026-12-19 | التوصية: Workers Paid (5$/شهر) قبل الإطلاق، بانتظار موافقة المالك | إيميلات العملاء وحدود CPU وD1 |
+| 2026-12-19 | لوحة اتجاهات التصميم: https://claude.ai/artifact/A9dnUSztZRSHPS3t6cL2nb (خاصة بالمالك) | مخرجات المرحلة 0 |

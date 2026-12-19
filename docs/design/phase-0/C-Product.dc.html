@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>C · أسود مطفي وذهبي — صفحة المنتج</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#121212}
+a{color:#f2f0eb;text-decoration:none}a:hover{color:#c9a45c}
+button{font:inherit}
+</style>
+</helmet>
+<div dir="rtl" style="font-family: Tajawal, system-ui, sans-serif; color: #f2f0eb; background: #121212; min-height: 100vh">
+  <header style="border-bottom: 1px solid #262626">
+    <div style="max-width: 1200px; margin: 0 auto; padding: 18px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
+      <a href="Main.dc.html" style="display: flex; flex-direction: column; line-height: 1.1"><span style="font-size: 22px; font-weight: 700">بيت الخلاطات</span><span style="font-size: 10px; letter-spacing: 3px; color: #a8a49b">SAUDI FAUCET HOUSE</span></a>
+      <span style="font-size: 14px; color: #a8a49b">الرئيسية / خلاطات مطبخ / خلاط مطبخ بذراع واحد</span>
+    </div>
+  </header>
+  <main style="max-width: 1200px; margin: 0 auto; padding: 40px 24px; display: flex; flex-wrap: wrap; gap: 48px; align-items: flex-start">
+    <section aria-label="صور المنتج" style="flex: 1 1 480px; display: flex; flex-direction: column; gap: 14px">
+      <div style="height: 520px; border-radius: 28px; background: #1c1c1c; display: flex; align-items: center; justify-content: center">
+        <svg width="300" height="340" viewBox="0 0 180 200" role="img" aria-label="رسم توضيحي للخلاط بتشطيب {{finishName}}"><rect x="45" y="176" width="70" height="12" rx="4" style="fill: {{shade}}"></rect><path d="M80 176 V72 A36 36 0 0 1 152 72 V96" fill="none" style="stroke: {{color}}" stroke-width="13" stroke-linecap="round"></path><path d="M80 120 L44 104" style="stroke: {{shade}}" stroke-width="8" stroke-linecap="round"></path><path d="M74 176 V80" stroke="#ffffff" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"></path></svg>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px">
+        <span style="height: 96px; border-radius: 16px; background: #1c1c1c; border: 2px solid #c9a45c"></span><span style="height: 96px; border-radius: 16px; background: #1c1c1c"></span><span style="height: 96px; border-radius: 16px; background: #1c1c1c"></span><span style="height: 96px; border-radius: 16px; background: #1c1c1c"></span>
+      </div>
+    </section>
+
+    <section aria-label="الشراء" style="flex: 1 1 420px; position: sticky; top: 24px; display: flex; flex-direction: column; gap: 18px">
+      <span style="font-size: 14px; color: #a8a49b">[البراند] · كود الموديل [SKU]</span>
+      <h1 style="margin: 0; font-size: 32px; line-height: 1.4">خلاط مطبخ بذراع واحد ورأس قابل للسحب</h1>
+      <div style="display: flex; align-items: baseline; gap: 10px"><span style="font-size: 30px; font-weight: 700">[السعر] ر.س</span><span style="font-size: 13px; color: #a8a49b">شامل ضريبة القيمة المضافة</span></div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span style="font-weight: 600">التشطيب: <span style="color: #c9a45c">{{finishName}}</span></span>
+        <div role="radiogroup" aria-label="اختر التشطيب" style="display: flex; flex-wrap: wrap; gap: 10px">
+          <sc-for list="{{finishes}}" as="f" hint-placeholder-count="6">
+            <button role="radio" aria-checked="{{f.checked}}" aria-label="{{f.name}}" onClick="{{f.pick}}" style="width: 48px; height: 48px; border-radius: 999px; cursor: pointer; background: {{f.swatch}}; border: 2px solid #121212; box-shadow: {{f.ring}}"></button>
+          </sc-for>
+        </div>
+      </div>
+      <div style="background: #1c1c1c; border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 15px">
+        <span><b>التوصيل:</b> خلال [٢–٤] أيام عمل للرياض وجدة والدمام</span>
+        <span style="color: #a8a49b">متوفر لدى المورّد · الدفع عند الاستلام متاح</span>
+      </div>
+      <div style="display: flex; gap: 12px; align-items: stretch">
+        <div style="display: flex; align-items: center; border: 1px solid #2e2e2e; border-radius: 999px">
+          <button aria-label="زيادة الكمية" onClick="{{inc}}" style="width: 44px; height: 52px; border: 0; background: transparent; color: inherit; font-size: 20px; cursor: pointer">+</button>
+          <span aria-live="polite" style="min-width: 28px; text-align: center; font-weight: 600">{{qty}}</span>
+          <button aria-label="تقليل الكمية" onClick="{{dec}}" style="width: 44px; height: 52px; border: 0; background: transparent; color: inherit; font-size: 20px; cursor: pointer">−</button>
+        </div>
+        <button style="flex: 1; height: 54px; border-radius: 999px; border: 0; background: #c9a45c; color: #121212; font-weight: 600; font-size: 16px; cursor: pointer">أضف إلى السلة</button>
+      </div>
+      <button style="height: 54px; border-radius: 999px; border: 1px solid #c9a45c; background: transparent; color: #c9a45c; font-weight: 600; font-size: 16px; cursor: pointer">اشترِ الآن</button>
+      <a href="#" style="display: flex; align-items: center; justify-content: center; gap: 8px; height: 48px; border-radius: 999px; background: #16281d; color: #6fd39a; font-weight: 600">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6fd39a" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"></path></svg>
+        اسأل عن المنتج عبر واتساب
+      </a>
+      <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 14px; color: #c9a45c">
+        <li>✓ منتج أصلي بضمان [مدة الضمان]</li><li>✓ استرجاع خلال [٧] أيام حسب السياسة</li><li>✓ فاتورة ضريبية إلكترونية</li>
+      </ul>
+    </section>
+  </main>
+
+  <section style="max-width: 1200px; margin: 0 auto; padding: 0 24px 56px">
+    <h2 style="font-size: 24px; margin: 0 0 16px">المواصفات</h2>
+    <div style="border: 1px solid #262626; border-radius: 20px; overflow: hidden">
+      <sc-for list="{{specs}}" as="s" hint-placeholder-count="6">
+        <div style="display: flex; justify-content: space-between; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #262626; font-size: 15px"><span style="color: #a8a49b">{{s.k}}</span><span style="font-weight: 600">{{s.v}}</span></div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1180}}'>
+class Component extends DCLogic {
+  state = { finish: 0, qty: 1 };
+  renderVals() {
+    const list = [
+      { name: 'كروم', swatch: 'linear-gradient(135deg,#f4f6f8,#aab3bc)', color: '#b9c1c9', shade: '#8f99a3' },
+      { name: 'أسود مطفي', swatch: '#26282b', color: '#2e3034', shade: '#1d1f22' },
+      { name: 'ذهبي', swatch: 'linear-gradient(135deg,#f0d58c,#b8903f)', color: '#d7b45e', shade: '#a9843a' },
+      { name: 'ذهبي مطفي', swatch: '#c2a26a', color: '#c2a26a', shade: '#9b7f4e' },
+      { name: 'نيكل مصقول', swatch: 'linear-gradient(135deg,#d9d6cf,#9e9a90)', color: '#bdb9ae', shade: '#8f8b80' },
+      { name: 'جن ميتال', swatch: '#5a5d61', color: '#63666b', shade: '#46484c' }
+    ];
+    const cur = list[this.state.finish];
+    return {
+      finishName: cur.name, color: cur.color, shade: cur.shade, qty: this.state.qty,
+      inc: () => this.setState({ qty: Math.min(this.state.qty + 1, 10) }),
+      dec: () => this.setState({ qty: Math.max(this.state.qty - 1, 1) }),
+      finishes: list.map((f, i) => ({
+        ...f,
+        checked: i === this.state.finish ? 'true' : 'false',
+        ring: i === this.state.finish ? '0 0 0 2px #c9a45c' : '0 0 0 1px #3a3a3a',
+        pick: () => this.setState({ finish: i })
+      })),
+      specs: [
+        { k: 'الخامة', v: 'نحاس [حسب المورّد]' }, { k: 'نوع الكارتريدج', v: 'سيراميك [المقاس]' },
+        { k: 'طريقة التركيب', v: 'على سطح المغسلة، فتحة واحدة' }, { k: 'ارتفاع الخلاط', v: '[سم]' },
+        { k: 'الضمان', v: '[مدة الضمان]' }, { k: 'محتويات العلبة', v: 'الخلاط، خراطيم التوصيل، دليل التركيب' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
