@@ -12,6 +12,7 @@ import {
   eq,
   gte,
   inArray,
+  isNotNull,
   isNull,
   like,
   lte,
@@ -56,6 +57,8 @@ export function visibleProducts(now: number): SQL {
     eq(products.status, "published"),
     isNull(products.deletedAt),
     or(isNull(products.publishAt), lte(products.publishAt, now)),
+    // منتج من غير أي نوع (مفيش سعر) ما يظهرش حتى لو منشور (مراجعة 1ب #13).
+    isNotNull(products.minPriceHalalas),
   ) as SQL;
 }
 
@@ -334,6 +337,12 @@ async function synonymLookup(db: Db, tokens: readonly string[]) {
   return (token: string) => rows.filter((r) => r.token === token).map((r) => r.term);
 }
 
+/**
+ * أقصى عدد نتايج للبحث. D1 بيرفض أكتر من 100 parameter في الاستعلام الواحد،
+ * والـ IDs دي بتتبعت لـ listProducts مع فلاتر تانية، فبنقف عند 80 (الأكثر صلة).
+ */
+export const SEARCH_LIMIT = 80;
+
 /** البحث: FTS5 (trigram) + المرادفات، والكلمات القصيرة بـ LIKE. بيرجّع IDs مترتبة بالصلة. */
 export async function searchProductIds(db: Db, query: string, now = Date.now()): Promise<string[]> {
   const tokens = searchTokens(query);
@@ -349,7 +358,7 @@ export async function searchProductIds(db: Db, query: string, now = Date.now()):
       .from(products)
       .where(and(visibleProducts(now), ...shortConds))
       .orderBy(desc(products.salesCount))
-      .limit(200);
+      .limit(SEARCH_LIMIT);
     return rows.map((r) => r.id);
   }
   const rows = await db.all<{ id: string }>(sql`
@@ -357,38 +366,31 @@ export async function searchProductIds(db: Db, query: string, now = Date.now()):
     JOIN ${products} ON ${products.id} = search_index.product_id
     WHERE search_index MATCH ${plan.match} AND ${and(visibleProducts(now), ...shortConds)}
     ORDER BY bm25(search_index), ${products.salesCount} DESC
-    LIMIT 200`);
+    LIMIT ${SEARCH_LIMIT}`);
   return rows.map((r) => r.id);
 }
 
 export async function searchProducts(db: Db, query: string, sort: Sort | undefined, page: number) {
   const ids = await searchProductIds(db, query);
   if (ids.length === 0) return { items: [], total: 0, page: 1, pages: 1 };
-  const result = await listProducts(db, {
-    productIds: ids,
-    ...(sort ? { sort } : {}),
-    page: sort ? page : 1,
+  if (sort) return listProducts(db, { productIds: ids, sort, page });
+  // الترتيب الافتراضي = الصلة (ترتيب FTS)، والصفحات بتتقسم هنا.
+  const pages = Math.max(1, Math.ceil(ids.length / PAGE_SIZE));
+  const current = Math.min(Math.max(1, page), pages);
+  const slice = await listProducts(db, {
+    productIds: ids.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE),
   });
-  if (!sort) {
-    // الترتيب الافتراضي = الصلة (ترتيب FTS)، والصفحات بتتقسم هنا.
-    const all = await listProducts(db, {
-      productIds: ids.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
-    });
-    const order = new Map(ids.map((id, i) => [id, i]));
-    all.items.sort((a, b) => (order.get(a.product.id) ?? 0) - (order.get(b.product.id) ?? 0));
-    return {
-      items: all.items,
-      total: ids.length,
-      page,
-      pages: Math.max(1, Math.ceil(ids.length / PAGE_SIZE)),
-    };
-  }
-  return result;
+  const order = new Map(ids.map((id, i) => [id, i]));
+  slice.items.sort((a, b) => (order.get(a.product.id) ?? 0) - (order.get(b.product.id) ?? 0));
+  return { items: slice.items, total: ids.length, page: current, pages };
 }
 
 /** بيتسجل عند إرسال البحث بس (مش مع كل حرف) عشان حصة الكتابة (03-review §14). */
 export async function logSearch(db: Db, query: string, resultsCount: number, locale: string) {
-  const queryNorm = normalizeArabic(query).slice(0, 120);
+  // أي رقم طويل (ممكن يكون جوال) بيتشال قبل التسجيل.
+  const queryNorm = normalizeArabic(query)
+    .replace(/\d{6,}/g, "#")
+    .slice(0, 120);
   if (!queryNorm) return;
   await db.insert(searchLogs).values({ queryNorm, resultsCount, locale, createdAt: Date.now() });
 }
@@ -396,70 +398,98 @@ export async function logSearch(db: Db, query: string, resultsCount: number, loc
 // ───────────────────────── الأعمدة المحسوبة + فهرس البحث ─────────────────────────
 
 export async function refreshProduct(db: Db, productId: string): Promise<void> {
-  const [rows, variants, specs] = await Promise.all([
+  await refreshWhere(db, eq(products.id, productId));
+}
+
+/**
+ * يحسب الأعمدة المشتقة وفهرس البحث لكل المنتجات المطابقة للشرط: 3 قراءات + batch واحد،
+ * مهما كان عدد المنتجات (بدل استعلامات لكل منتج — مراجعة 1ب #5).
+ */
+async function refreshWhere(db: Db, cond: SQL): Promise<void> {
+  const [rows, variantRows, specRows] = await Promise.all([
     db
       .select({ product: products, brand: brands })
       .from(products)
       .leftJoin(brands, eq(brands.id, products.brandId))
-      .where(eq(products.id, productId))
-      .limit(1),
+      .where(cond),
     db
-      .select()
+      .select({ v: productVariants })
       .from(productVariants)
-      .where(and(eq(productVariants.productId, productId), isNull(productVariants.deletedAt))),
-    db.select().from(productSpecs).where(eq(productSpecs.productId, productId)),
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .where(and(cond, isNull(productVariants.deletedAt))),
+    db
+      .select({ s: productSpecs })
+      .from(productSpecs)
+      .innerJoin(products, eq(products.id, productSpecs.productId))
+      .where(cond),
   ]);
-  const row = rows[0];
-  if (!row) return;
-  const { product, brand } = row;
-  const prices = variants.map((v) => v.priceHalalas);
-  const searchText = normalizeArabic(
-    [
-      product.nameAr,
-      product.nameEn,
-      product.modelCode,
-      brand?.nameAr,
-      brand?.nameEn,
-      ...variants.flatMap((v) => [v.sku, v.barcode, v.size]),
-      ...specs.flatMap((s) => [s.valueAr, s.valueEn]),
-    ]
-      .filter(Boolean)
-      .join(" "),
-  );
-  const update = db
-    .update(products)
-    .set({
-      minPriceHalalas: prices.length ? Math.min(...prices) : null,
-      maxDiscountBp: Math.max(
-        0,
-        ...variants.map((v) => discountBp(v.priceHalalas, v.compareAtHalalas)),
-      ),
-      inStock: variants.some((v) => v.stockQty - v.reservedQty > 0),
-      searchText,
-    })
-    .where(eq(products.id, productId))
-    .toSQL();
-  // جدول FTS افتراضي فبنكتب له SQL مباشر؛ batch بتاع D1 = transaction واحدة للتلاتة.
+  if (rows.length === 0) return;
   const d1 = db.$client;
-  await d1.batch([
-    d1.prepare(update.sql).bind(...update.params),
-    d1.prepare("DELETE FROM search_index WHERE product_id = ?").bind(productId),
-    ...(product.deletedAt === null
-      ? [
-          d1
-            .prepare("INSERT INTO search_index (product_id, text_norm) VALUES (?, ?)")
-            .bind(productId, searchText),
-        ]
-      : []),
-  ]);
+  const statements: D1PreparedStatement[] = [];
+  for (const { product, brand } of rows) {
+    const variants = variantRows.map((r) => r.v).filter((v) => v.productId === product.id);
+    const specs = specRows.map((r) => r.s).filter((x) => x.productId === product.id);
+    const prices = variants.map((v) => v.priceHalalas);
+    const searchText = normalizeArabic(
+      [
+        product.nameAr,
+        product.nameEn,
+        product.modelCode,
+        brand?.nameAr,
+        brand?.nameEn,
+        ...variants.flatMap((v) => [v.sku, v.barcode, v.size]),
+        ...specs.flatMap((x) => [x.valueAr, x.valueEn]),
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+    const update = db
+      .update(products)
+      .set({
+        minPriceHalalas: prices.length ? Math.min(...prices) : null,
+        maxDiscountBp: Math.max(
+          0,
+          ...variants.map((v) => discountBp(v.priceHalalas, v.compareAtHalalas)),
+        ),
+        inStock: variants.some((v) => v.stockQty - v.reservedQty > 0),
+        searchText,
+      })
+      .where(eq(products.id, product.id))
+      .toSQL();
+    // جدول FTS افتراضي فبنكتب له SQL مباشر؛ batch بتاع D1 = transaction واحدة.
+    statements.push(
+      d1.prepare(update.sql).bind(...update.params),
+      d1.prepare("DELETE FROM search_index WHERE product_id = ?").bind(product.id),
+    );
+    if (product.deletedAt === null) {
+      statements.push(
+        d1
+          .prepare("INSERT INTO search_index (product_id, text_norm) VALUES (?, ?)")
+          .bind(product.id, searchText),
+      );
+    }
+  }
+  await d1.batch(statements);
+}
+
+/** إعادة حساب المخزون/السعر لمنتجات معيّنة (بعد طلب أو إلغاء)، على دفعات أقل من حد الـ 100 parameter. */
+export async function refreshProducts(db: Db, productIds: readonly string[]): Promise<void> {
+  const unique = [...new Set(productIds)];
+  for (let i = 0; i < unique.length; i += 50) {
+    await refreshWhere(db, inArray(products.id, unique.slice(i, i + 50)));
+  }
 }
 
 /** إعادة بناء فهرس البحث كله (بعد استرجاع نسخة احتياطية مثلاً). */
 export async function rebuildSearchIndex(db: Db): Promise<number> {
-  await db.run(sql`DELETE FROM search_index`);
-  await db.run(
-    sql`INSERT INTO search_index (product_id, text_norm) SELECT id, search_text FROM ${products} WHERE deleted_at IS NULL`,
-  );
+  // المسح والإضافة في batch واحد: لو الإضافة فشلت، الفهرس القديم يفضل (مراجعة 1ب #7).
+  const d1 = db.$client;
+  await d1.batch([
+    d1.prepare("DELETE FROM search_index"),
+    d1.prepare(
+      "INSERT INTO search_index (product_id, text_norm) SELECT id, search_text FROM products WHERE deleted_at IS NULL",
+    ),
+  ]);
   const [r] = await db.all<{ n: number }>(sql`SELECT count(*) AS n FROM search_index`);
   return r?.n ?? 0;
 }
@@ -471,7 +501,12 @@ export async function adminListProducts(db: Db, opts: { q?: string; status?: str
   if (opts.status && opts.status !== "all") conds.push(sql`${products.status} = ${opts.status}`);
   if (opts.q) {
     const q = `%${normalizeArabic(opts.q).replace(/[%_]/g, "")}%`;
-    conds.push(or(like(products.searchText, q), like(products.modelCode, `%${opts.q}%`)) as SQL);
+    conds.push(
+      or(
+        like(products.searchText, q),
+        like(products.modelCode, `%${opts.q.replace(/[%_]/g, "")}%`),
+      ) as SQL,
+    );
   }
   return db
     .select({ product: products, brand: brands })
@@ -577,12 +612,24 @@ export type VariantInput = Pick<
 >;
 
 /** إضافة/تعديل variant. تغيير السعر بيتسجل في price_history، وتغيير المخزون في inventory_movements. */
+/** المخزون اتغيّر (طلب أو موظف تاني) من وقت ما الفورم اتفتح. */
+export class StockConflictError extends Error {
+  constructor(readonly currentStock: number) {
+    super("stock conflict");
+  }
+}
+
+/**
+ * `expectedStockQty` = المخزون اللي المدير شافه في الفورم. لو اتغيّر في النص (طلب حجز أو موظف تاني)
+ * الحفظ بيترفض بدل ما يرجّع رقم قديم (مراجعة 1ب #6).
+ */
 export async function saveVariant(
   db: Db,
   productId: string,
   variantId: string | null,
   input: VariantInput,
   actorId: string,
+  expectedStockQty?: number,
 ): Promise<string> {
   const now = Date.now();
   const id = variantId ?? crypto.randomUUID();
@@ -594,6 +641,12 @@ export async function saveVariant(
         .limit(1)
     : [];
   if (variantId && !before) throw new Error("variant not found");
+  if (before && expectedStockQty !== undefined && before.stockQty !== expectedStockQty) {
+    throw new StockConflictError(before.stockQty);
+  }
+  if (before && input.stockQty < before.reservedQty) {
+    throw new RangeError("stock below reserved");
+  }
   const priceChanged =
     !before ||
     before.priceHalalas !== input.priceHalalas ||
@@ -604,7 +657,8 @@ export async function saveVariant(
       ? db
           .update(productVariants)
           .set({ ...input, updatedAt: now })
-          .where(eq(productVariants.id, id))
+          // الشرط على المخزون القديم: لو اتغيّر في اللحظة دي، التحديث ما بيلمسش حاجة.
+          .where(and(eq(productVariants.id, id), eq(productVariants.stockQty, before.stockQty)))
       : db
           .insert(productVariants)
           .values({ id, productId, ...input, createdAt: now, updatedAt: now }),
@@ -661,11 +715,7 @@ export async function saveBrand(db: Db, id: string | null, input: BrandInput): P
       .set({ ...input, updatedAt: now })
       .where(eq(brands.id, id));
     // اسم البراند جزء من نص البحث لكل منتجاته
-    const owned = await db
-      .select({ id: products.id })
-      .from(products)
-      .where(eq(products.brandId, id));
-    for (const p of owned) await refreshProduct(db, p.id);
+    await refreshWhere(db, eq(products.brandId, id));
     return id;
   }
   const newId = crypto.randomUUID();

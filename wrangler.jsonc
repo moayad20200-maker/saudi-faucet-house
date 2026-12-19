@@ -23,9 +23,11 @@
       "migrations_dir": "migrations",
     },
   ],
-  // حد سريع لمحاولات الدخول لكل IP (مجاني). الـ binding ما بيتورثش في env، فمتكرر.
+  // حدود سريعة لكل IP (مجانية): الدخول، وتسجيل البحث، وإرسال الطلبات. الـ binding ما بيتورثش في env، فمتكرر.
   "ratelimits": [
     { "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "SEARCH_LIMITER", "namespace_id": "1011", "simple": { "limit": 20, "period": 60 } },
+    { "name": "CHECKOUT_LIMITER", "namespace_id": "1021", "simple": { "limit": 5, "period": 60 } },
   ],
   "triggers": { "crons": [] },
   "env": {
@@ -49,6 +51,16 @@
       ],
       "ratelimits": [
         { "name": "AUTH_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+        {
+          "name": "SEARCH_LIMITER",
+          "namespace_id": "1012",
+          "simple": { "limit": 20, "period": 60 },
+        },
+        {
+          "name": "CHECKOUT_LIMITER",
+          "namespace_id": "1022",
+          "simple": { "limit": 5, "period": 60 },
+        },
       ],
     },
     "production": {
@@ -70,6 +82,16 @@
       ],
       "ratelimits": [
         { "name": "AUTH_LIMITER", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } },
+        {
+          "name": "SEARCH_LIMITER",
+          "namespace_id": "1013",
+          "simple": { "limit": 20, "period": 60 },
+        },
+        {
+          "name": "CHECKOUT_LIMITER",
+          "namespace_id": "1023",
+          "simple": { "limit": 5, "period": 60 },
+        },
       ],
     },
   },

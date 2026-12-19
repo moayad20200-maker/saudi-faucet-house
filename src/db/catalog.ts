@@ -137,6 +137,7 @@ export const products = sqliteTable(
     uniqueIndex("products_brand_model_uq").on(t.brandId, t.modelCode).where(alive),
     index("products_status_publish_idx").on(t.status, t.publishAt),
     index("products_listing_idx").on(t.status, t.minPriceHalalas),
+    index("products_newest_idx").on(t.status, t.createdAt),
     check("products_status_chk", sql`${t.status} IN ('draft','published','hidden','discontinued')`),
   ],
 );

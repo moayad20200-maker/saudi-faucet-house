@@ -43,6 +43,20 @@
       "when": 1797706283752,
       "tag": "0005_search_fts_and_reference",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797710100778,
+      "tag": "0006_checkout",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797710122307,
+      "tag": "0007_guards_and_regions",
+      "breakpoints": true
     }
   ]
 }

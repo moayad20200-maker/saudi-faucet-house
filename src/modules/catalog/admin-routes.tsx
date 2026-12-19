@@ -8,6 +8,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { z } from "zod";
 import { FINISHES, PRODUCT_STATUSES, ROOMS, type Finish } from "../../db/catalog";
 import { formatAmount, halalas, parseRiyals } from "../../lib/money";
+import { can } from "../admin/rbac";
 import type { AdminContext, AppEnv } from "../../types";
 import {
   Alert,
@@ -30,6 +31,7 @@ import {
   adminListProducts,
   deleteVariant,
   isUniqueViolation,
+  StockConflictError,
   listBrands,
   listCategories,
   listSpecAttributes,
@@ -67,6 +69,11 @@ async function readForm(
   return { raw, multi };
 }
 
+/** الرابط من اللي المدير كتبه، ولو طلع فاضي (رموز بس) يرجع للاسم، ولو فاضي برضه رقم عشوائي. */
+function safeSlug(typed: string, fallback: string): string {
+  return slugify(typed) || slugify(fallback) || crypto.randomUUID().slice(0, 8);
+}
+
 const db = (c: Context<AppEnv>) => drizzle(c.env.DB);
 const admin = (c: Context<AppEnv>) => c.get("admin") as AdminContext;
 const audit = (c: Context<AppEnv>, action: string, entity: string, entityId: string) =>
@@ -80,9 +87,13 @@ const optInt = (min: number, max: number) =>
   formStr()
     .transform((v) => (v === "" ? null : Number(v)))
     .pipe(z.number().int().min(min).max(max).nullable());
+/** حد منطقي للسعر (مليون ريال) عشان غلطة كتابة ما تعدّيش (مراجعة 1ب #19). */
+const MAX_PRICE = 100_000_000;
 const money = z.string().transform((v, ctx) => {
   try {
-    return parseRiyals(v);
+    const value = parseRiyals(v);
+    if (value > MAX_PRICE) throw new RangeError("too large");
+    return value;
   } catch {
     ctx.addIssue({ code: "custom", message: "اكتب السعر بالريال، مثلاً 649 أو 649.50" });
     return z.NEVER;
@@ -91,7 +102,9 @@ const money = z.string().transform((v, ctx) => {
 const optMoney = formStr().transform((v, ctx) => {
   if (v.trim() === "") return null;
   try {
-    return parseRiyals(v);
+    const value = parseRiyals(v);
+    if (value > MAX_PRICE) throw new RangeError("too large");
+    return value;
   } catch {
     ctx.addIssue({ code: "custom", message: "اكتب السعر بالريال، مثلاً 799" });
     return z.NEVER;
@@ -469,8 +482,8 @@ async function handleProductSave(c: Context<AppEnv>, id: string | null) {
       id,
       {
         ...input,
-        slugAr: slugify(input.slugAr || `${input.nameAr} ${input.modelCode}`),
-        slugEn: slugify(input.slugEn || `${input.nameEn} ${input.modelCode}`),
+        slugAr: safeSlug(input.slugAr, `${input.nameAr} ${input.modelCode}`),
+        slugEn: safeSlug(input.slugEn, `${input.nameEn} ${input.modelCode}`),
         publishAt: null,
       },
       categoryIds,
@@ -502,7 +515,15 @@ function productRaw(found: NonNullable<Awaited<ReturnType<typeof adminGetProduct
   return raw;
 }
 
-const VariantFields = ({ v, prefix }: { v?: Variant; prefix: string }) => (
+const VariantFields = ({
+  v,
+  prefix,
+  showCost,
+}: {
+  v?: Variant;
+  prefix: string;
+  showCost: boolean;
+}) => (
   <div class="grid gap-3 md:grid-cols-4">
     <Field label="SKU" name="sku" value={v?.sku ?? ""} required dirOverride="ltr" maxlength={64} />
     <SelectField
@@ -540,12 +561,15 @@ const VariantFields = ({ v, prefix }: { v?: Variant; prefix: string }) => (
       value={String(v?.lowStockThreshold ?? 3)}
       inputmode="numeric"
     />
-    <Field
-      label="التكلفة (للإدارة بس)"
-      name="cost"
-      value={riyals(v?.costHalalas ?? null)}
-      inputmode="decimal"
-    />
+    {/* التكلفة بيانات مالية: بتظهر بس لصاحب finance.view (مراجعة 1ب #4). */}
+    {showCost ? (
+      <Field
+        label="التكلفة (للإدارة بس)"
+        name="cost"
+        value={riyals(v?.costHalalas ?? null)}
+        inputmode="decimal"
+      />
+    ) : null}
     <Field
       label="الوزن (جرام)"
       name="weightG"
@@ -556,6 +580,7 @@ const VariantFields = ({ v, prefix }: { v?: Variant; prefix: string }) => (
     <Field label="الباركود" name="barcode" value={v?.barcode ?? ""} dirOverride="ltr" />
     <Field label="الترتيب" name="sort" value={String(v?.sort ?? 0)} inputmode="numeric" />
     <input type="hidden" name="prefix" value={prefix} />
+    {v ? <input type="hidden" name="stockSeen" value={String(v.stockQty)} /> : null}
   </div>
 );
 
@@ -578,6 +603,7 @@ const variantSchema = z.object({
   stockQty: z.coerce.number().int().min(0, "المخزون ما ينفعش يبقى سالب").max(1_000_000),
   lowStockThreshold: z.coerce.number().int().min(0).max(10_000),
   sort: z.coerce.number().int().min(0).max(10_000),
+  stockSeen: optInt(0, 1_000_000),
 });
 
 catalogAdminRoutes.get("/products/:id", requireAdmin("products.view"), async (c) => {
@@ -595,6 +621,7 @@ async function renderEdit(
 ) {
   const data = await productFormData(c);
   const p = found.product;
+  const showCost = can(admin(c).role, "finance.view");
   return page(
     c,
     p.nameAr,
@@ -632,7 +659,7 @@ async function renderEdit(
                 action={`/admin/products/${p.id}/variants/${v.id}`}
                 class="mt-4 grid gap-4"
               >
-                <VariantFields v={v} prefix={v.id} />
+                <VariantFields v={v} prefix={v.id} showCost={showCost} />
                 <div class="flex gap-3">
                   <Button type="submit" variant="secondary">
                     حفظ النوع
@@ -656,7 +683,7 @@ async function renderEdit(
           >
             <summary class="cursor-pointer font-semibold">+ نوع جديد</summary>
             <form method="post" action={`/admin/products/${p.id}/variants`} class="mt-4 grid gap-4">
-              <VariantFields prefix="new" />
+              <VariantFields prefix="new" showCost={showCost} />
               <div>
                 <Button type="submit">إضافة النوع</Button>
               </div>
@@ -719,18 +746,38 @@ async function handleVariantSave(c: Context<AppEnv>, variantId: string | null) {
         mountType: null,
         priceHalalas: v.price,
         compareAtHalalas: v.compareAt,
-        costHalalas: v.cost,
+        // اللي ما عندوش finance.view ما بيشوفش الخانة، فالتكلفة القديمة بتفضل زي ما هي.
+        costHalalas: can(admin(c).role, "finance.view")
+          ? v.cost
+          : (found.variants.find((x) => x.id === variantId)?.costHalalas ?? null),
         weightG: v.weightG,
         stockQty: v.stockQty,
         lowStockThreshold: v.lowStockThreshold,
         sort: v.sort,
       },
       admin(c).id,
+      v.stockSeen ?? undefined,
     );
     await audit(c, "catalog.variant_saved", "variant", id);
     return c.redirect(`/admin/products/${found.product.id}?saved=1`, 303);
   } catch (err) {
     if (isUniqueViolation(err)) return renderEdit(c, found, undefined, DUPLICATE);
+    if (err instanceof StockConflictError) {
+      return renderEdit(
+        c,
+        found,
+        undefined,
+        `المخزون اتغيّر من وقت ما فتحت الصفحة (دلوقتي ${String(err.currentStock)}). راجع الرقم واحفظ تاني.`,
+      );
+    }
+    if (err instanceof RangeError && err.message === "stock below reserved") {
+      return renderEdit(
+        c,
+        found,
+        undefined,
+        "المخزون ما ينفعش يقل عن الكمية المحجوزة لطلبات مفتوحة.",
+      );
+    }
     throw err;
   }
 }
@@ -890,8 +937,8 @@ async function handleCategorySave(c: Context<AppEnv>, id: string | null) {
   try {
     const saved = await saveCategory(db(c), id, {
       ...input,
-      slugAr: slugify(input.slugAr || input.nameAr),
-      slugEn: slugify(input.slugEn || input.nameEn),
+      slugAr: safeSlug(input.slugAr, input.nameAr),
+      slugEn: safeSlug(input.slugEn, input.nameEn),
     });
     await audit(c, "catalog.category_saved", "category", saved);
     return c.redirect("/admin/categories?saved=1", 303);
@@ -1021,8 +1068,8 @@ async function handleBrandSave(c: Context<AppEnv>, id: string | null) {
   try {
     const saved = await saveBrand(db(c), id, {
       ...input,
-      slugAr: slugify(input.slugAr || input.nameAr),
-      slugEn: slugify(input.slugEn || input.nameEn),
+      slugAr: safeSlug(input.slugAr, input.nameAr),
+      slugEn: safeSlug(input.slugEn, input.nameEn),
     });
     await audit(c, "catalog.brand_saved", "brand", saved);
     return c.redirect("/admin/brands?saved=1", 303);

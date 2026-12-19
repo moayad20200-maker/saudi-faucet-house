@@ -2,7 +2,9 @@
  * الكتالوج على D1 حقيقية في الذاكرة: الأعمدة المحسوبة، والفلاتر، والبحث العربي بالمرادفات، والظهور.
  * البيانات هنا للاختبار بس (قاعدة في الذاكرة بتتمسح بعد التشغيل).
  */
+import { eq } from "drizzle-orm";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
+import { productVariants } from "../../src/db/catalog";
 import { getPlatformProxy, type PlatformProxy } from "wrangler";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -15,6 +17,9 @@ import {
   saveProduct,
   saveVariant,
   searchProductIds,
+  searchProducts,
+  SEARCH_LIMIT,
+  StockConflictError,
   softDeleteProduct,
   type ProductInput,
 } from "../../src/modules/catalog/service";
@@ -280,5 +285,45 @@ describe("catalog", () => {
     await expect(
       saveVariant(db, ids.p1 ?? "", null, variant("GR-100-CH", 100), actor),
     ).rejects.toThrow();
+  });
+});
+
+describe("search at scale (review 1b #1)", () => {
+  it("does not crash when more than 100 products match, with or without sorting", async () => {
+    for (let i = 0; i < 110; i++) {
+      const id = await saveProduct(
+        db,
+        null,
+        product({
+          modelCode: `BULK-${String(i)}`,
+          nameAr: "خلاط اختبار الحجم",
+          nameEn: "Scale test mixer",
+          slugAr: `bulk-ar-${String(i)}`,
+          slugEn: `bulk-en-${String(i)}`,
+        }),
+        [],
+        [],
+      );
+      await saveVariant(db, id, null, variant(`BULK-${String(i)}-CH`, 1000 + i), actor);
+    }
+    const relevance = await searchProducts(db, "اختبار الحجم", undefined, 2);
+    expect(relevance.total).toBe(SEARCH_LIMIT);
+    expect(relevance.items).toHaveLength(24);
+    const sorted = await searchProducts(db, "اختبار الحجم", "price_asc", 1);
+    expect(sorted.items[0]?.product.modelCode).toBe("BULK-0");
+  }, 60_000);
+
+  it("stock edits are rejected when stock changed since the form was opened", async () => {
+    const [v] = await db.select().from(productVariants).where(eq(productVariants.sku, "BULK-1-CH"));
+    await expect(
+      saveVariant(
+        db,
+        v?.productId ?? "",
+        v?.id ?? "",
+        variant("BULK-1-CH", 1001, { stockQty: 9 }),
+        actor,
+        3,
+      ),
+    ).rejects.toBeInstanceOf(StockConflictError);
   });
 });

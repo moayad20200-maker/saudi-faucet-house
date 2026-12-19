@@ -83,6 +83,8 @@ beforeAll(async () => {
     ...proxy.env,
     // الحد السريع بيتجرّب لوحده تحت؛ هنا مفتوح عشان باقي الاختبارات تبعت طلبات كتير.
     AUTH_LIMITER: { limit: () => Promise.resolve({ success: true }) },
+    SEARCH_LIMITER: { limit: () => Promise.resolve({ success: true }) },
+    CHECKOUT_LIMITER: { limit: () => Promise.resolve({ success: true }) },
     ENVIRONMENT: "development",
     ALLOW_INDEXING: "false",
     MAINTENANCE_MODE: "false",

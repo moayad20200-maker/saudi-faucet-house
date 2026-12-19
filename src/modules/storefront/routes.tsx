@@ -38,6 +38,8 @@ const slugOf = (locale: Locale, x: { slugAr: string; slugEn: string }) =>
   locale === "en" ? x.slugEn : x.slugAr;
 const otherLocale = (locale: Locale): Locale => (locale === "en" ? "ar" : "en");
 
+/** أقصى عدد قيم فلتر في الرابط (مواصفات أو براندات). */
+const MAX_FILTER_VALUES = 20;
 function shell(
   c: Context<AppEnv>,
   locale: Locale,
@@ -193,17 +195,24 @@ function readFilters(
     }
   };
   const sort = q.get("sort");
+  // حد أقصى لقيم الفلاتر: D1 بيرفض أكتر من 100 parameter، والرابط ممكن يكون متلاعب فيه.
   const specs: Record<string, string[]> = {};
+  let specValues = 0;
   for (const [key, value] of q) {
-    if (key.startsWith("spec_") && value) (specs[key.slice(5)] ??= []).push(value);
+    if (!key.startsWith("spec_") || !value || value.length > 60 || specValues >= MAX_FILTER_VALUES)
+      continue;
+    const list = (specs[key.slice(5, 45)] ??= []);
+    if (!list.includes(value)) {
+      list.push(value);
+      specValues++;
+    }
   }
-  const brandIds = q
-    .getAll("brand")
+  const brandIds = [...new Set(q.getAll("brand").slice(0, MAX_FILTER_VALUES))]
     .map(brandsBySlug)
     .filter((x): x is string => x !== undefined);
-  const finishes = q
-    .getAll("finish")
-    .filter((f): f is Finish => (FINISHES as readonly string[]).includes(f));
+  const finishes = [...new Set(q.getAll("finish"))].filter((f): f is Finish =>
+    (FINISHES as readonly string[]).includes(f),
+  );
   const priceMin = riyalParam("min");
   const priceMax = riyalParam("max");
   const page = Number(q.get("page") ?? "1");
@@ -729,7 +738,11 @@ function register(locale: Locale) {
       ? await searchProducts(db, q, sort, pageNum)
       : { items: [], total: 0, page: 1, pages: 1 };
     // سجل البحث: أول صفحة بس ومن غير ترتيب (يعني عند إرسال البحث)، عشان حصة الكتابة.
-    if (q && pageNum === 1 && !sort) await inBackground(c, logSearch(db, q, res.total, locale));
+    if (q && pageNum === 1 && !sort) {
+      // حد لكل IP عشان سكربت ما يخلّصش حصة الكتابة اليومية في D1 (مراجعة 1ب #3).
+      const { success } = await c.env.SEARCH_LIMITER.limit({ key: `search:${c.get("ipHash")}` });
+      if (success) await inBackground(c, logSearch(db, q, res.total, locale));
+    }
     return shell(
       c,
       locale,

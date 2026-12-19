@@ -67,6 +67,8 @@ beforeAll(async () => {
   env = {
     ...proxy.env,
     AUTH_LIMITER: { limit: () => Promise.resolve({ success: true }) },
+    SEARCH_LIMITER: { limit: () => Promise.resolve({ success: true }) },
+    CHECKOUT_LIMITER: { limit: () => Promise.resolve({ success: true }) },
     ENVIRONMENT: "development",
     ALLOW_INDEXING: "false",
     MAINTENANCE_MODE: "false",
