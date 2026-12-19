@@ -29,6 +29,20 @@
       "when": 1797704628184,
       "tag": "0003_auth_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797706274515,
+      "tag": "0004_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797706283752,
+      "tag": "0005_search_fts_and_reference",
+      "breakpoints": true
     }
   ]
 }

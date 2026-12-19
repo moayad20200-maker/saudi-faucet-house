@@ -3,13 +3,13 @@
  * بتغطي: الهيدرز، noindex، الصيانة، CSRF، الدخول + القفل + TOTP + منع إعادة استخدام الكود، الصلاحيات، سجل النشاط.
  * كلمات السر بتتولد عشوائياً وقت التشغيل (مفيش قيم ثابتة في الكود).
  */
-import { readdirSync, readFileSync } from "node:fs";
 import * as OTPAuth from "otpauth";
 import { getPlatformProxy, type PlatformProxy } from "wrangler";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../src/app";
 import type { Bindings } from "../../src/env";
 import { hashPassword, randomToken } from "../../src/lib/crypto";
+import { applyMigrations } from "./helpers";
 
 const ITER = 10_000; // أقل حد مسموح؛ الإنتاج بياخد القيمة من PBKDF2_ITERATIONS
 const BASE = "http://localhost";
@@ -78,16 +78,7 @@ async function enroll(account: Account) {
 
 beforeAll(async () => {
   proxy = await getPlatformProxy<CloudflareBindings>({ persist: false });
-  const files = readdirSync("migrations")
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
-  for (const f of files) {
-    const statements = readFileSync(`migrations/${f}`, "utf8")
-      .split("--> statement-breakpoint")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    for (const s of statements) await proxy.env.DB.prepare(s).run();
-  }
+  await applyMigrations(proxy.env.DB);
   env = {
     ...proxy.env,
     // الحد السريع بيتجرّب لوحده تحت؛ هنا مفتوح عشان باقي الاختبارات تبعت طلبات كتير.
